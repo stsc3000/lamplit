@@ -12,6 +12,8 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 21 }
       - uses: android-actions/setup-android@v3
+        with:
+          packages: ''
       - run: npm ci
       - run: npx cap sync android
       - run: cd android && chmod +x gradlew && ./gradlew assembleDebug
