@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Lamplit</string>
+    <string name="title_activity_main">Lamplit</string>
+    <string name="package_name">app.lamplit.player</string>
+    <string name="custom_url_scheme">app.lamplit.player</string>
+</resources>

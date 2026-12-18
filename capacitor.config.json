@@ -1,0 +1,13 @@
+{
+  "appId": "app.lamplit.player",
+  "appName": "Lamplit",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  }
+}

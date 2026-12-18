@@ -1,0 +1,1025 @@
+// Lamplit: a minimal interactive fiction player on top of emglken.
+const $ = (id) => document.getElementById(id);
+
+/* ---------------- storage (IndexedDB) ---------------- */
+let dbp = null;
+function db() {
+  if (!dbp) dbp = new Promise((res, rej) => {
+    const r = indexedDB.open('lamplit', 2);
+    r.onupgradeneeded = () => {
+      const d = r.result;
+      if (!d.objectStoreNames.contains('games')) d.createObjectStore('games', { keyPath: 'id' });
+      if (!d.objectStoreNames.contains('files')) d.createObjectStore('files', { keyPath: 'path' });
+      if (!d.objectStoreNames.contains('sessions')) d.createObjectStore('sessions', { keyPath: 'id' });
+    };
+    r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); res(r.result); };
+    r.onerror = () => rej(r.error);
+    r.onblocked = () => rej(new Error('blocked'));
+    setTimeout(() => rej(new Error('timeout')), 4000);
+  });
+  return dbp;
+}
+async function tx(store, mode, fn) {
+  const d = await db();
+  return new Promise((res, rej) => {
+    const t = d.transaction(store, mode), s = t.objectStore(store);
+    const r = fn(s);
+    t.oncomplete = () => res(r && 'result' in r ? r.result : undefined);
+    t.onerror = () => rej(t.error);
+  });
+}
+const put = (store, v) => tx(store, 'readwrite', (s) => s.put(v));
+const get = (store, k) => tx(store, 'readonly', (s) => s.get(k));
+const all = (store) => tx(store, 'readonly', (s) => s.getAll());
+const del = (store, k) => tx(store, 'readwrite', (s) => s.delete(k));
+
+const prefs = (() => { let p = {}; try { p = JSON.parse(localStorage.getItem('lamplit-prefs') || '{}'); } catch (e) {} return p; })();
+delete prefs.kb; delete prefs.keyboard; // keyboard settings are gone: always the clean keyboard, measured height
+function savePrefs() { try { localStorage.setItem('lamplit-prefs', JSON.stringify(prefs)); } catch (e) {} }
+
+/* ---------------- formats ---------------- */
+const ENGINES = { zcode: 'bocfel', glulx: 'git', tads: 'tads', hugo: 'hugo', adrift: 'scare' };
+function sniff(name, b) {
+  const s4 = (o) => String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]);
+  if (b.length > 12 && s4(0) === 'FORM' && s4(8) === 'IFRS') {
+    for (let o = 12; o + 8 < b.length;) {
+      const id = s4(o), len = (b[o + 4] << 24 | b[o + 5] << 16 | b[o + 6] << 8 | b[o + 7]) >>> 0;
+      if (id === 'ZCOD') return 'zcode';
+      if (id === 'GLUL') return 'glulx';
+      o += 8 + len + (len & 1);
+      if (o > 4e6 && id !== 'RIdx') break;
+    }
+  }
+  if (s4(0) === 'Glul') return 'glulx';
+  if (/\.(t3|gam)$/i.test(name) || s4(0) === 'T3-i' || s4(0) === 'TADS') return 'tads';
+  if (/\.hex$/i.test(name)) return 'hugo';
+  if (/\.taf$/i.test(name)) return 'adrift';
+  if (/\.z[1-8]$/i.test(name) || (b[0] >= 1 && b[0] <= 8)) return 'zcode';
+  return null;
+}
+const FMT_LABEL = { zcode: 'Z-CODE', glulx: 'GLULX', tads: 'TADS', hugo: 'HUGO', adrift: 'ADRIFT' };
+function prettyTitle(name) {
+  return name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+/* ---------------- Z-code dictionary (for spoiler-safe filtering) ---------------- */
+function zDictionary(b) {
+  try {
+    const v = b[0]; if (v < 1 || v > 8) return null;
+    const w = (a) => (b[a] << 8) | b[a + 1];
+    const dict = w(0x08); const nsep = b[dict]; const elen = b[dict + nsep + 1];
+    const n = (w(dict + nsep + 2) << 16) >> 16; const start = dict + nsep + 4;
+    const A0 = 'abcdefghijklmnopqrstuvwxyz', A1 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', A2 = ' \n0123456789.,!?_#\'"/\\-:()';
+    let alpha = [A0, A1, A2];
+    const at = v >= 5 ? w(0x34) : 0;
+    if (at) alpha = [0, 1, 2].map((i) => Array.from({ length: 26 }, (_, j) => String.fromCharCode(b[at + i * 26 + j])).join(''));
+    const tlen = v <= 3 ? 4 : 6; const words = new Map();
+    for (let i = 0; i < Math.abs(n); i++) {
+      const e = start + i * elen; let zs = [];
+      for (let k = 0; k < tlen; k += 2) { const x = w(e + k); zs.push((x >> 10) & 31, (x >> 5) & 31, x & 31); }
+      let s = '', a = 0;
+      for (let k = 0; k < zs.length; k++) {
+        const z = zs[k];
+        if (z === 0) { s += ' '; a = 0; } else if (z === 4) a = 1; else if (z === 5) a = 2;
+        else if (z === 6 && a === 2) { s += String.fromCharCode((zs[k + 1] << 5) | zs[k + 2]); k += 2; a = 0; }
+        else if (z >= 6) { s += alpha[a][z - 6]; a = 0; }
+      }
+      s = s.trim().toLowerCase();
+      if (s) words.set(s, b[e + tlen]);
+    }
+    return { words, len: v <= 3 ? 6 : 9 };
+  } catch (e) { return null; }
+}
+
+/* ---------------- Dialog (files for the interpreter) ---------------- */
+class Dialog {
+  constructor() { this.async = true; this.mem = {}; this.work = '/usr'; this.onprompt = null; }
+  async init() {}
+  get_dirs() { return { storyfile: '/story', system_cwd: '/', temp: '/tmp', working: this.work }; }
+  set_storyfile_dir(p) { return { storyfile: p, working: this.work }; }
+  async read(p) {
+    if (this.mem[p]) return this.mem[p];
+    if (p.startsWith('/usr/')) { const r = await get('files', p).catch(() => null); if (r) return (this.mem[p] = new Uint8Array(r.data)); }
+    return null;
+  }
+  async exists(p) { return !!(await this.read(p)); }
+  async write(files) {
+    for (const [p, d] of Object.entries(files)) {
+      const copy = new Uint8Array(d);
+      this.mem[p] = copy;
+      if (p.startsWith('/usr/')) await put('files', { path: p, data: copy.buffer, time: Date.now() }).catch(() => {});
+    }
+  }
+  async delete(p) { delete this.mem[p]; await del('files', p).catch(() => {}); }
+  prompt(ext, save) { return this.onprompt ? this.onprompt(ext, save) : Promise.resolve(null); }
+}
+
+/* ---------------- directions in the story ---------------- */
+const DIR_RE = /\b(north-east|north-west|south-east|south-west|northeast|northwest|southeast|southwest|north|south|east|west|upstairs|downstairs)\b/gi;
+function withDirections(text) {
+  const f = document.createDocumentFragment(); let at = 0;
+  for (const m of text.matchAll(DIR_RE)) {
+    if (m.index > at) f.append(text.slice(at, m.index));
+    const sp = document.createElement('span'); sp.className = 'dir'; sp.textContent = m[0]; f.append(sp);
+    at = m.index + m[0].length;
+  }
+  if (at < text.length) f.append(text.slice(at));
+  return f;
+}
+
+/* ---------------- autocomplete ---------------- */
+const VERBS = ['look', 'examine', 'take', 'drop', 'inventory', 'open', 'close', 'read', 'put', 'give', 'ask', 'tell', 'talk', 'push', 'pull', 'turn', 'light', 'unlock', 'lock', 'wear', 'remove', 'eat', 'drink', 'search', 'enter', 'exit', 'climb', 'wait', 'again', 'undo', 'save', 'restore', 'restart', 'score', 'help', 'hint', 'north', 'south', 'east', 'west', 'northeast', 'northwest', 'southeast', 'southwest', 'up', 'down', 'in', 'out'];
+const STOP = new Set('the a an and or of to in on at by for with from into onto is are was were be been you your yours it its there here this that these those as but not no yes all any some can cant can\'t don\'t do does did have has had he she they them his her their we our us i me my mine what which who whom whose when where why how than then so too very just only also over under about above below out up down off again more most such own same other s t'.split(' '));
+// what usually follows "verb noun ...": the preposition(s) to suggest next
+const PREPS = { ask: ['about', 'for'], tell: ['about'], quiz: ['about'], consult: ['about'], show: ['to'], give: ['to'], offer: ['to'], feed: ['to'],
+  put: ['in', 'on', 'under', 'behind'], place: ['in', 'on'], insert: ['in', 'into'], drop: ['in', 'on'], throw: ['at', 'in', 'to'],
+  unlock: ['with'], lock: ['with'], open: ['with'], attack: ['with'], hit: ['with'], cut: ['with'], tie: ['to'], fill: ['with'], pour: ['into', 'on'],
+  take: ['from'], remove: ['from'], get: ['from', 'off', 'in'], dig: ['with', 'in'], burn: ['with'], light: ['with'], fix: ['with'], clean: ['with'] };
+// prepositions that can come straight after the verb
+const PREPS1 = { look: ['at', 'under', 'in', 'behind', 'through'], talk: ['to', 'with'], listen: ['to'], go: ['north', 'south', 'east', 'west', 'up', 'down', 'in', 'out'], climb: ['up', 'down', 'on', 'over'], sit: ['on', 'in'], lie: ['on', 'in'], jump: ['over', 'on'], search: [], get: ['in', 'on', 'up', 'out', 'off'] };
+const ALLPREPS = new Set(Object.values(PREPS).flat().concat(Object.values(PREPS1).flat()));
+const ABBREV = new Set(['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw', 'u', 'd', 'x', 'i', 'l', 'z', 'g', 'q']);
+
+/* ---------------- the player (GlkOte implementation + UI) ---------------- */
+class Player {
+  constructor() {
+    this.story = $('inner'); this.box = $('story'); this.input = $('in'); this.mir = $('mir');
+    this.seen = new Map(); this.turnNo = 0; this.history = [];
+    this.pendingPrompt = false; this.lastP = null; this.winBuffer = null; this.winGrid = null;
+    this.inputReq = null; this.gen = 0; this.waiting = false; this.dict = null; this.promptMode = null;
+    this.grids = {}; this.charQueue = [];
+    this.bindUI();
+  }
+
+  /* ---- GlkOte API ---- */
+  init(opts) {
+    this.accept = opts.accept;
+    this.send({ type: 'init', metrics: this.metrics(), support: ['timer'] });
+  }
+  metrics() {
+    const cols = Math.max(30, Math.min(80, Math.floor((this.box.clientWidth || 360) / 9.5)));
+    return { width: cols * 10, height: 2000, gridcharwidth: 10, gridcharheight: 20, buffercharwidth: 10, buffercharheight: 20,
+      buffermarginx: 0, buffermarginy: 0, graphicsmarginx: 0, graphicsmarginy: 0, gridmarginx: 0, gridmarginy: 0, inspacingx: 0, inspacingy: 0, outspacingx: 0, outspacingy: 0 };
+  }
+  dispose() {
+    this.dead = true; if (this.ac) this.ac.abort(); if (this.ro) this.ro.disconnect();
+    if (this.timer) { clearInterval(this.timer); this.timer = null; }
+  }
+  send(ev) {
+    if (this.waiting || this.dead) return;
+    this.waiting = true; ev.gen = this.gen; this.accept(ev);
+  }
+  update(d) {
+    if (this.dead) return;
+    this.waiting = false;
+    if (d.type === 'error') { this.say('[Interpreter error: ' + d.message + ']'); return; }
+    if (d.type === 'pass') return;
+    if (d.type === 'retry') { setTimeout(() => this.send({ type: 'refresh' }), 2000); return; }
+    if (d.type !== 'update' || d.gen === this.gen) return;
+    this.gen = d.gen;
+    if (d.windows) {
+      const keep = {};
+      for (const w of d.windows) {
+        if (w.type === 'buffer' && (!this.winBuffer || !d.windows.some((x) => x.id === this.winBuffer))) this.winBuffer = w.id;
+        if (w.type === 'grid') {
+          const g = this.grids[w.id] || { lines: [] };
+          g.w = w.gridwidth; g.h = w.gridheight; g.top = w.top || 0; g.lines.length = Math.min(g.lines.length, g.h);
+          keep[w.id] = g;
+        }
+      }
+      this.grids = keep;
+      const ids = Object.keys(keep).map(Number).sort((a, b) => keep[a].top - keep[b].top);
+      this.winGrid = ids.length ? ids[0] : null;
+    }
+    const turn = this.beginTurn();
+    for (const c of d.content || []) {
+      if (c.id === this.winBuffer) this.buffer(c, turn);
+      else if (this.grids[c.id]) this.grid(c);
+    }
+    this.endTurn(turn);
+    if (this.timer) { clearInterval(this.timer); this.timer = null; }
+    this.inputReq = (d.input || []).find((i) => i.type === 'line') || (d.input || []).find((i) => i.type === 'char') || null;
+    this.special = d.specialinput && d.specialinput.type === 'fileref_prompt' ? d.specialinput : null;
+    if (d.timer) this.timer = setInterval(() => { if (!this.waiting && this.inputReq) this.send({ type: 'timer' }); }, d.timer);
+    this.renderGrids();
+    if (this.special) this.filePrompt(this.special);
+    else this.setInputMode();
+    if (d.disable && !d.input && !this.special) this.ended();
+    else if (this.inputReq && this.inputReq.type === 'char' && this.charQueue.length) setTimeout(() => this.sendChar(this.charQueue.shift(), true), 60);
+    else this.charQueue = [];
+    if (this.resume) this.autoResume();
+  }
+  // "continue": restore the newest save by itself. Anything unexpected hands control back to the player.
+  autoResume() {
+    const r = this.resume;
+    if (r.step === 'cmd') {
+      if (this.promptMode || !this.inputReq || this.inputReq.type !== 'line') { this.resume = null; return; }
+      r.step = 'file'; this.input.value = 'restore'; this.submit();
+    } else if (r.step === 'file') {
+      this.resume = null;
+      if (!this.promptMode || this.promptMode.save) return;
+      // drop the intro: the story continues from the save
+      $('inner').textContent = '';
+      const n = document.createElement('p'); n.className = 'resumed';
+      n.textContent = 'Continued from \u201c' + r.name + '\u201d \u00b7 saved ' + ago(r.time);
+      $('inner').append(n);
+      this.input.value = r.name; this.submit();
+    }
+  }
+
+  getlibrary() { return null; }
+  inited() { return true; }
+  log() {}
+  warning() {}
+  error(e) { this.say('[' + e + ']'); }
+
+  /* ---- rendering ---- */
+  beginTurn() { const t = document.createElement('div'); t.className = 'turn'; t._n = 0; return t; }
+  endTurn(t) {
+    if (!t.childElementCount) return;
+    const prev = this.story.querySelectorAll('.turn:not(.old)');
+    prev.forEach((p) => p.classList.add('old'));
+    this.story.querySelectorAll('.div').forEach((d) => d.remove());
+    if (this.turnNo > 0) {
+      const dv = document.createElement('div'); dv.className = 'div'; dv.setAttribute('aria-hidden', 'true'); dv.textContent = '· · ·';
+      dv.style.setProperty('--from', '4px'); t.prepend(dv);
+    }
+    this.story.append(t);
+    this.anchor = t; this.userScrolled = false;
+    this.turnNo++;
+    this.trim();
+    // Bocfel replays the story so far when restoring; show it as earlier text and land on where you left off
+    const marks = [...t.querySelectorAll('p')].filter((p) => /^\s*\[(Starting|End of) history playback\]\s*$/.test(p.textContent));
+    if (marks.length) {
+      const end = marks.find((p) => /End of/.test(p.textContent));
+      if (end) {
+        let n = end.previousElementSibling;
+        while (n) { n.classList.add('hist'); n = n.previousElementSibling; }
+        const after = end.nextElementSibling; marks.forEach((p) => p.remove());
+        if (after) { this.anchor = after; requestAnimationFrame(() => { this.box.scrollTop = this.box.scrollHeight; this.updateMore(); }); return; }
+      }
+      marks.forEach((p) => p.remove());
+    }
+    requestAnimationFrame(() => this.scrollTo(t));
+  }
+  trim() { const ts = this.story.querySelectorAll('.turn'); for (let i = 0; i < ts.length - 200; i++) ts[i].remove(); }
+  scrollTo(t, smooth = this.turnNo > 1) {
+    if (!t || !t.isConnected) return;
+    // aim at your command line (not the divider above it) and keep it clear of the faded top edge
+    const mark = t.querySelector('.echo') || t.querySelector('p') || t;
+    const el = this.box, max = el.scrollHeight - el.clientHeight;
+    // If the keyboard covers the page without shrinking it (as inside the Claude viewer), the browser pans the
+    // whole page up to keep the input visible, so the top of the story is hidden under the screen edge.
+    const pan = keyboardPan();
+    const boxTop = el.getBoundingClientRect().top;
+    const offset = Math.max(64, pan + 40 - boxTop);
+    const top = Math.max(0, Math.min(max, el.scrollTop + mark.getBoundingClientRect().top - boxTop - offset));
+    el.scrollTo({ top, behavior: smooth ? 'smooth' : 'auto' });
+  }
+  // after the screen changes size (keyboard, browser bars), keep the start of the newest text in view
+  // a 1px line above the input: how far down the text you have read; gone once you are at the bottom
+  updateMore() {
+    const el = this.box, bar = document.getElementById('prog'); if (!bar) return;
+    const more = el.scrollTop + el.clientHeight < el.scrollHeight - 8;
+    bar.classList.toggle('on', more);
+    if (!more) return;
+    // measured over the newest reply, not the whole transcript, so the line actually moves
+    let start = 0;
+    if (this.anchor && this.anchor.isConnected) start = Math.max(0, this.anchor.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop);
+    const seen = el.scrollTop + el.clientHeight - start, total = el.scrollHeight - start;
+    bar.style.setProperty('--p', Math.max(0.04, Math.min(1, total > 0 ? seen / total : 1)).toFixed(4));
+  }
+  reanchor() { if (this.anchor && !this.userScrolled) this.scrollTo(this.anchor, false); }
+  runs(content) {
+    const out = [];
+    if (!content) return out;
+    for (let i = 0; i < content.length; i++) {
+      const r = content[i];
+      if (typeof r === 'string') { out.push({ style: r, text: content[i + 1] || '' }); i++; }
+      else if (r && 'text' in r) out.push({ style: r.style || 'normal', text: r.text });
+    }
+    return out;
+  }
+  buffer(c, turn) {
+    if (c.clear) { this.story.textContent = ''; this.pendingPrompt = false; this.lastP = null; }
+    for (const line of c.text || []) {
+      const rs = this.runs(line.content);
+      if (line.append) {
+        if (!rs.length) continue;
+        if (this.pendingPrompt) { this.pendingPrompt = false; this.addLine([{ style: 'normal', text: '>' }].concat(rs), turn); continue; }
+        if (this.lastP && this.lastP.isConnected && !this.lastP.classList.contains('echo')) { this.fill(this.lastP, rs); continue; }
+        this.addLine(rs, turn); continue;
+      }
+      this.pendingPrompt = false;
+      this.addLine(rs, turn);
+    }
+    // a trailing bare ">" is the game's prompt: we draw our own
+    const last = turn.lastElementChild;
+    if (last && last.tagName === 'P' && /^\s*>\s*$/.test(last.textContent) && !last.classList.contains('echo')) {
+      last.remove(); turn._n--; this.pendingPrompt = true; this.lastP = null;
+    }
+  }
+  addLine(rs, turn) {
+    const text = rs.map((r) => r.text).join('');
+    if (!text.trim()) { this.lastP = null; return; }
+    const p = document.createElement('p');
+    const isInput = rs.some((r) => r.style === 'input');
+    if (isInput && rs.every((r) => r.style === 'input' || /^\s*>?\s*$/.test(r.text))) {
+      p.className = 'echo';
+      const cmd = rs.filter((r) => r.style === 'input').map((r) => r.text).join('');
+      p.textContent = '> ' + cmd;
+      this.lastP = p;
+    } else {
+      if (rs.some((r) => r.style === 'subheader')) p.className = 'hd';
+      else if (rs.some((r) => r.style === 'header')) p.className = 'title';
+      else if (rs.every((r) => r.style === 'preformatted' || !r.text.trim())) p.className = 'pre';
+      else if (rs.some((r) => r.style === 'blockquote')) p.className = 'bq';
+      this.fill(p, rs);
+      this.lastP = p;
+    }
+    const j = turn._n++;
+    p.style.setProperty('--from', (p.className === 'echo' ? 8 : 16 + Math.min(j, 8) * 22 - (p.className === 'hd' ? 10 : 0)) + 'px');
+    p.style.animationDelay = (j * 45) + 'ms';
+    turn.append(p);
+  }
+  fill(p, rs) {
+    for (const r of rs) {
+      let node;
+      const t = r.text.replace(/'/g, '’');
+      if (r.style === 'emphasized' || r.style === 'note') { node = document.createElement('em'); node.textContent = t; }
+      else if (r.style === 'alert') { node = document.createElement('strong'); node.textContent = t; }
+      else if (r.style === 'preformatted' && p.className !== 'pre') { node = document.createElement('span'); node.className = 'pre'; node.textContent = r.text; }
+      else if (p.className === 'pre') node = document.createTextNode(r.text);
+      else node = withDirections(t);
+      p.append(node);
+    }
+    this.learn(p.textContent);
+  }
+  learn(text) {
+    const n = this.turnNo;
+    for (const m of text.toLowerCase().matchAll(/[a-z][a-z'’-]*/g)) {
+      const w = m[0].replace(/[’']s$/, '').replace(/[’'-]+$/, '');
+      if (w.length > 1 && !STOP.has(w)) this.seen.set(w, n);
+    }
+  }
+  grid(c) {
+    const g = this.grids[c.id]; if (!g) return;
+    for (const l of c.lines || []) g.lines[l.line] = this.runs(l.content);
+  }
+  renderGrids() {
+    const g = this.grids[this.winGrid];
+    const strip = $('gridx'), menu = $('menu');
+    if (!g) { strip.hidden = true; menu.hidden = true; return; }
+    const text = (n) => (g.lines[n] || []).map((r) => r.text).join('');
+    const parts = text(0).trim().split(/\s{2,}/);
+    const locText = (parts[0] || '').toUpperCase().replace(/'/g, '\u2019');
+    if (locText !== $('loc').textContent && this.turnNo > 0) showBar(2500);
+    $('loc').textContent = locText;
+    $('score').textContent = parts.slice(1).join('  ').replace(/\s+/g, ' ').replace(/Score:\s*/i, 'Score ').replace(/Moves:\s*/i, '· Moves ').replace(/Turns:\s*/i, '· Turns ');
+    const rows = [];
+    for (let n = 1; n < g.h; n++) rows.push(n);
+    const big = g.h >= 5, charMode = this.inputReq && this.inputReq.type === 'char';
+    this.menuOn = big && charMode;
+    menu.hidden = !this.menuOn;
+    if (this.menuOn) showBar(0); else if (this.wasMenu) setTimeout(hideBar, 0);
+    this.wasMenu = this.menuOn;
+    $('story').style.visibility = this.menuOn ? 'hidden' : '';
+    if (this.menuOn) {
+      // a full-screen menu drawn by the game: show its lines as tappable rows
+      const list = $('menurows'); list.textContent = '';
+      const hl = rows.find((n) => (g.lines[n] || []).some((r) => r.text.trim() && (r.style !== 'normal' || r.reverse)));
+      this.menuHl = hl;
+      $('menutitle').textContent = '';
+      for (const n of rows) {
+        const t = text(n).replace(/\s+$/, '');
+        const b = document.createElement('button'); b.className = 'mrow' + (n === hl ? ' hl' : '');
+        b.textContent = t || ' '; b.disabled = !t.trim();
+        b.addEventListener('click', () => this.pickRow(n, t));
+        list.append(b);
+      }
+      strip.hidden = true;
+      return;
+    }
+    const extra = rows.map(text).filter((t) => t.trim());
+    strip.hidden = !extra.length;
+    strip.textContent = extra.map((t) => t.replace(/\s+$/, '')).join('\n');
+    strip.classList.toggle('tall', big);
+  }
+  pickRow(n, t) {
+    const hl = this.menuHl;
+    if (hl != null) {
+      const steps = n - hl, key = steps > 0 ? 'down' : 'up';
+      this.charQueue = Array(Math.abs(steps)).fill(key).concat(['return']);
+      this.sendChar(this.charQueue.shift(), true);
+      return;
+    }
+    const m = t.trim().match(/^\(?([0-9a-z])[).:\]-]/i);
+    if (m) this.sendChar(m[1].toLowerCase());
+  }
+  say(text) {
+    const t = this.beginTurn(); const p = document.createElement('p'); p.textContent = text; t.append(p); this.endTurn(t);
+  }
+  ended() {
+    this.inputReq = null; this.setInputMode();
+    this.say('[The story has ended. Go back to the library to play again.]');
+  }
+
+  /* ---- input ---- */
+  setInputMode() {
+    const r = this.inputReq, ch = !!(r && r.type === 'char');
+    this.charMode = ch;
+    $('sugg').style.visibility = r ? '' : 'hidden';
+    $('tag').hidden = !this.promptMode;
+    this.input.placeholder = ch ? 'or type a key' : this.promptMode ? (this.promptMode.save ? 'name it' : 'which one?') : (this.turnNo <= 1 ? 'type, or tap a word' : '');
+    $('sugg')._k = null;
+    this.paint();
+  }
+  keyBar() {
+    const bar = $('sugg'), keys = this.menuOn ? [['↑', 'up'], ['↓', 'down'], ['select ⏎', 'return'], ['back', 'escape']] : [['continue ⏎', 'return']];
+    const k = 'keys:' + keys.map((x) => x[1]).join();
+    if (bar._k === k) return;
+    bar._k = k; bar.textContent = '';
+    for (const [label, val] of keys) {
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.className = 'key';
+      b.addEventListener('pointerdown', (e) => e.preventDefault());
+      b.addEventListener('click', () => { if (!this.dragged) this.sendChar(val); });
+      bar.append(b);
+    }
+  }
+  submit() {
+    if (this.charMode) { this.input.value = ''; this.sendChar('return'); return; }
+    const v = this.input.value.trim();
+    if (this.promptMode) {
+      const pm = this.promptMode; this.promptMode = null; $('tag').hidden = true;
+      this.input.value = ''; this.paint();
+      pm.resolve(v ? v.replace(/[^\w .-]/g, '').trim() : null);
+      return;
+    }
+    const r = this.inputReq;
+    if (!r || r.type !== 'line') return;
+    if (v) { this.history = this.history.filter((h) => h !== v); this.history.push(v); if (this.history.length > 100) this.history.shift(); }
+    this.histPos = null;
+    this.input.value = ''; this.inputReq = null; this.paint();
+    this.send({ type: 'line', window: r.id, value: v });
+  }
+  sendChar(v, queued) {
+    const r = this.inputReq;
+    if (!r || r.type !== 'char') return;
+    if (!queued) this.charQueue = [];
+    this.inputReq = null;
+    this.send({ type: 'char', window: r.id, value: v });
+  }
+  filePrompt(sp) {
+    const save = sp.filemode !== 'read';
+    const kind = sp.filetype === 'save' ? (save ? 'save as' : 'restore') : (sp.filetype === 'transcript' ? 'transcript' : 'file');
+    const ext = sp.filetype === 'save' ? '.glksave' : (sp.filetype === 'data' ? '.glkdata' : '.txt');
+    const done = (name) => this.send({ type: 'specialresponse', response: 'fileref_prompt', value: name ? { filename: this.dialog.work + '/' + name + ext } : null });
+    if (!this.promptMode) {
+      this.promptMode = { save, ext, resolve: done, names: [] };
+      $('tag').textContent = kind; $('tag').hidden = false;
+      all('files').then((fs) => {
+        if (!this.promptMode) return;
+        this.promptMode.names = fs.filter((f) => f.path.startsWith(this.dialog.work + '/') && f.path.endsWith(ext)).sort((a, b) => b.time - a.time).map((f) => f.path.slice(this.dialog.work.length + 1, -ext.length));
+        this.paint();
+      }).catch(() => {});
+    }
+    this.inputReq = { type: 'line', id: -1 };
+    this.setInputMode();
+    this.input.focus({ preventScroll: true });
+  }
+
+  suggest() {
+    const v = this.input.value;
+    if (this.promptMode) {
+      const pm = this.promptMode, part = v.trim().toLowerCase();
+      if (pm.save && !v) return [];
+      return pm.names.filter((n) => n.toLowerCase().startsWith(part) && n.toLowerCase() !== part).slice(0, 3);
+    }
+    if (!v.trim()) return [];
+    const ends = /\s$/.test(v), parts = v.trim().toLowerCase().split(/\s+/);
+    const partial = ends ? '' : parts[parts.length - 1], prior = ends ? parts : parts.slice(0, -1);
+    const out = [];
+    const ok = (w) => {
+      if (!this.dict) return true;
+      const k = w.slice(0, this.dict.len);
+      return this.dict.words.has(k);
+    };
+    if (prior.length === 0) {
+      if (ABBREV.has(partial)) return [];
+      for (const h of this.history.slice().reverse()) if (h.toLowerCase().startsWith(partial) && h.toLowerCase() !== partial && h.includes(' ')) { out.push(h); if (out.length >= 1) break; }
+      for (const vb of VERBS) if (vb.startsWith(partial) && vb !== partial && ok(vb)) out.push(vb);
+      // words just mentioned (answers to questions like "which do you mean...")
+      const recent = [...this.seen].filter(([w, n]) => n >= this.turnNo - 1 && w.startsWith(partial) && w !== partial && ok(w)).map(([w]) => w);
+      out.push(...recent);
+    } else {
+      const verb = { x: 'examine', l: 'look', g: 'again' }[prior[0]] || prior[0];
+      const rest = prior.slice(1);
+      const usedPrep = rest.some((w) => ALLPREPS.has(w));
+      const nouns = () => [...this.seen].filter(([w]) => w.startsWith(partial) && w !== partial && w.length > 2 && ok(w) && !VERBS.includes(w) && !ALLPREPS.has(w) && !prior.includes(w))
+        .sort((a, b) => b[1] - a[1]).map(([w]) => w);
+      const preps = (list) => list.filter((p) => p.startsWith(partial) && p !== partial && ok(p));
+      if (rest.length === 0) {
+        // right after the verb: "look at", "talk to" ... and the things you have seen
+        out.push(...preps(PREPS1[verb] || []).slice(0, partial ? 3 : 1));
+        out.push(...nouns());
+      } else if (PREPS[verb] && !usedPrep && !ALLPREPS.has(rest[rest.length - 1])) {
+        // "ask keeper |" -> about; "put lamp |" -> in / on; still allow a longer noun ("brass lamp")
+        out.push(...preps(PREPS[verb]));
+        if (partial) out.push(...nouns());
+      } else if (partial || ALLPREPS.has(rest[rest.length - 1])) {
+        out.push(...nouns());
+      }
+    }
+    return [...new Set(out)].slice(0, 3);
+  }
+  paint() {
+    if (this.charMode) { this.keyBar(); this.mir.textContent = ''; const c = document.createElement('span'); c.className = 'cur'; this.mir.append(c); return; }
+    const v = this.input.value, s = this.suggest();
+    const ends = !v || /\s$/.test(v), partial = ends ? '' : (v.match(/(\S+)$/) || ['', ''])[1].toLowerCase();
+    let ghost = '';
+    if (this.promptMode && s[0] && s[0].toLowerCase().startsWith(v.trim().toLowerCase()) && v) ghost = s[0].slice(v.trim().length);
+    else if (partial && s[0] && s[0].toLowerCase().startsWith(partial)) ghost = s[0].slice(partial.length);
+    else if (partial && s[0] && s[0].toLowerCase().startsWith(v.trim().toLowerCase())) ghost = s[0].slice(v.trim().length);
+    this.best = s[0] || null;
+    const i = this.input.selectionStart == null ? v.length : this.input.selectionStart;
+    this.mir.textContent = '';
+    const typedA = document.createElement('span'); typedA.className = 'typed'; typedA.textContent = v.slice(0, i);
+    const cur = document.createElement('span'); cur.className = 'cur';
+    const typedB = document.createElement('span'); typedB.className = 'typed'; typedB.textContent = v.slice(i);
+    this.mir.append(typedA, cur, typedB);
+    if (ghost && i === v.length) {
+      const g = document.createElement('button'); g.type = 'button'; g.className = 'gh'; g.textContent = ghost; g.setAttribute('aria-label', 'Complete: ' + s[0]);
+      g.addEventListener('pointerdown', (e) => e.preventDefault());
+      g.addEventListener('click', () => { if (!this.dragged) this.accept1(s[0]); });
+      this.mir.append(g);
+    }
+    const bar = $('sugg'); const keys = s.join('|');
+    if (bar._k !== keys) {
+      bar._k = keys; bar.textContent = '';
+      for (const w of s) {
+        const b = document.createElement('button'); b.type = 'button'; b.textContent = w;
+        b.addEventListener('pointerdown', (e) => e.preventDefault());
+        b.addEventListener('click', () => { if (!this.dragged) this.accept1(w); });
+        bar.append(b);
+      }
+    }
+  }
+  accept1(word) {
+    const v = this.input.value;
+    let nv;
+    if (this.promptMode) nv = word;
+    else if (word.includes(' ') && this.history.includes(word)) nv = word + ' ';
+    else nv = (!v || /\s$/.test(v) ? v : v.replace(/\S+$/, '')) + word + ' ';
+    this.input.value = nv; this.input.setSelectionRange(nv.length, nv.length); this.input.focus({ preventScroll: true }); this.paint();
+  }
+  insertWord(w) {
+    if (!this.inputReq || this.inputReq.type !== 'line') return;
+    const v = this.input.value, m = v.match(/(\S+)$/);
+    if (m && w.startsWith(m[1].toLowerCase())) return this.accept1(w);
+    const nv = v + (!v || /\s$/.test(v) ? '' : ' ') + w + ' ';
+    this.input.value = nv; this.input.setSelectionRange(nv.length, nv.length); this.input.focus({ preventScroll: true }); this.paint();
+  }
+  tapWord(e) {
+    if (e.clientY - this.box.getBoundingClientRect().top < 56) { showBar(3000); return; }
+    if (window.getSelection && String(window.getSelection())) return;
+    const r = document.caretRangeFromPoint ? document.caretRangeFromPoint(e.clientX, e.clientY) : null;
+    if (!r || r.startContainer.nodeType !== 3) return;
+    const t = r.startContainer.data; let a = r.startOffset, b = a;
+    const isW = (c) => /[A-Za-z'’-]/.test(c);
+    while (a > 0 && isW(t[a - 1])) a--;
+    while (b < t.length && isW(t[b])) b++;
+    const word = t.slice(a, b).replace(/[’']s$/, '').replace(/^[’'-]+|[’'-]+$/g, '').toLowerCase();
+    if (!word) return;
+    if (window.CSS && CSS.highlights && window.Highlight) {
+      const hr = document.createRange(); hr.setStart(r.startContainer, a); hr.setEnd(r.startContainer, b);
+      CSS.highlights.set('tap', new Highlight(hr)); clearTimeout(this._ht); this._ht = setTimeout(() => CSS.highlights.delete('tap'), 450);
+    }
+    this.insertWord(word);
+  }
+  setKeyboard(mode) {
+    prefs.keyboard = mode; savePrefs();
+    const clean = mode !== 'normal';
+    document.body.classList.toggle('clean', clean);
+    const v = this.input.value; this.input.type = clean ? 'password' : 'text'; this.input.value = v; this.paint();
+  }
+  bindUI() {
+    // everything bound here is dropped when this player is replaced by a new game
+    const ac = this.ac = new AbortController();
+    const on = (t, ev, fn, o) => t.addEventListener(ev, fn, { ...(o || {}), signal: ac.signal });
+    this.setKeyboard('clean');
+    on($('cmd'), 'submit', (e) => { e.preventDefault(); this.submit(); });
+    on(this.input, 'input', () => {
+      if (this.charMode) { const v = this.input.value; this.input.value = ''; if (v) this.sendChar(v.slice(-1)); return; }
+      // '.' picks the first suggestion: completes a half-typed word, or adds the next word after a space.
+      // On an empty line it scrolls down while there is unread text, and picks otherwise.
+      // ',' on an empty line scrolls up. Anywhere else both type normally.
+      if (/\.$/.test(this.input.value) && !this.promptMode) {
+        const before = this.input.value.slice(0, -1), m = before.match(/(\S+)$/);
+        const unread = this.box.scrollTop + this.box.clientHeight < this.box.scrollHeight - 8;
+        if (!(before === '' && unread)) {
+          this.input.value = before;
+          const best = this.suggest()[0];
+          const fits = best && (!m || (best.toLowerCase().startsWith(m[1].toLowerCase()) && best.toLowerCase() !== m[1].toLowerCase()));
+          if (fits) { this.accept1(best); return; }
+          this.input.value = before + '.';
+          if (before === '') { this.input.value = ''; this.paint(); return; }
+        }
+      }
+      if (this.input.value === '.' || this.input.value === ',') {
+        const down = this.input.value === '.'; this.input.value = ''; this.paint();
+        const visible = this.box.clientHeight - keyboardPan();
+        this.userScrolled = true;
+        this.box.scrollBy({ top: (down ? 1 : -1) * Math.max(80, visible * 0.5), behavior: 'smooth' });
+        return;
+      }
+      this.histPos = null; this.paint();
+    });
+    ['keyup', 'click', 'focus', 'select'].forEach((ev) => on(this.input, ev, () => this.paint()));
+    on(this.input, 'focus', () => { hideBar(); [350, 750, 1300].forEach((ms) => setTimeout(() => this.reanchor(), ms)); });
+    on(document, 'selectionchange', () => { if (document.activeElement === this.input) this.paint(); });
+    on(this.input, 'keydown', (e) => {
+      if ((e.key === 'Tab' || e.key === 'ArrowRight') && this.best && this.input.selectionStart === this.input.value.length && this.mir.querySelector('.gh')) { e.preventDefault(); this.accept1(this.best); }
+      else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        if (!this.history.length) return;
+        e.preventDefault();
+        const n = this.history.length; let p = this.histPos == null ? n : this.histPos;
+        p = Math.max(0, Math.min(n, p + (e.key === 'ArrowUp' ? -1 : 1))); this.histPos = p;
+        this.input.value = p === n ? '' : this.history[p]; this.paint();
+      } else if (e.key === 'Escape' && this.promptMode) { this.input.value = ''; this.submit(); }
+    });
+    on(this.box, 'click', (e) => this.tapWord(e));
+    // vertical swipes on the suggestion bar and the input line scroll the story
+    let ty = 0, tx = 0, last = 0, lastT = 0, vel = 0, dragging = false, raf = 0;
+    const glide = () => {
+      vel *= 0.95; if (Math.abs(vel) < 0.02) return;
+      this.box.scrollTop -= vel * 16; raf = requestAnimationFrame(glide);
+    };
+    for (const zone of [$('sugg'), $('cmd')]) {
+      on(zone, 'touchstart', (e) => {
+        cancelAnimationFrame(raf); const t = e.touches[0];
+        ty = last = t.clientY; tx = t.clientX; lastT = e.timeStamp; vel = 0; dragging = false; this.dragged = false;
+      }, { passive: true });
+      on(zone, 'touchmove', (e) => {
+        const t = e.touches[0], dy = t.clientY - ty, dx = t.clientX - tx;
+        if (!dragging && Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(dx)) { dragging = true; this.dragged = true; this.userScrolled = true; }
+        if (!dragging) return;
+        e.preventDefault();
+        const step = t.clientY - last, dt = Math.max(1, e.timeStamp - lastT);
+        this.box.scrollTop -= step; vel = step / dt; last = t.clientY; lastT = e.timeStamp;
+      }, { passive: false });
+      on(zone, 'touchend', () => {
+        if (dragging) { raf = requestAnimationFrame(glide); setTimeout(() => { this.dragged = false; }, 350); }
+        dragging = false;
+      }, { passive: true });
+    }
+    // show reading progress while there is unread text below
+    let lastTop = 0;
+    on(this.box, 'scroll', () => {
+      this.updateMore();
+      const t = this.box.scrollTop, d = t - lastTop; lastTop = t;
+      if (!this.userScrolled) return;
+      if (d < -12) showBar(2500); else if (d > 12) hideBar();
+    }, { passive: true });
+    this.ro = new ResizeObserver(() => this.updateMore()); this.ro.observe(this.story);
+    ['touchmove', 'wheel'].forEach((ev) => on(this.box, ev, () => { this.userScrolled = true; }, { passive: true }));
+    on(this.box, 'keydown', (e) => { if (/^(Arrow|Page|Home|End)/.test(e.key)) this.userScrolled = true; });
+    on(document, 'keydown', (e) => {
+      if (!this.inputReq || this.inputReq.type !== 'char' || $('play').hidden || document.activeElement === this.input) return;
+      const map = { Enter: 'return', Escape: 'escape', ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Backspace: 'delete', Tab: 'tab', PageUp: 'pageup', PageDown: 'pagedown', Home: 'home', End: 'end' };
+      const v = map[e.key] || (e.key.length === 1 ? e.key : null);
+      if (v) { e.preventDefault(); this.sendChar(v); }
+    });
+  }
+}
+
+
+/* ---------------- top bar: hidden while reading, shown when useful ---------------- */
+let barTimer = 0;
+function showBar(ms = 2500) {
+  const bar = document.querySelector('#play .bar'); bar.classList.add('show');
+  clearTimeout(barTimer); if (ms) barTimer = setTimeout(hideBar, ms);
+}
+function hideBar() {
+  if (player && player.menuOn) return;
+  if (!$('sheet').hidden) return;
+  document.querySelector('#play .bar').classList.remove('show');
+}
+
+/* ---------------- app shell ---------------- */
+let player = null, current = null;
+
+async function start(game, resume) {
+  current = game;
+  game.lastPlayed = Date.now(); put('games', game).catch(() => {});
+  $('lib').hidden = true; $('play').hidden = false;
+  $('loc').textContent = game.title.toUpperCase(); $('score').textContent = '';
+  $('inner').textContent = ''; $('gridx').hidden = true; $('menu').hidden = true; $('story').style.visibility = '';
+  showBar(3500);
+  if (player) player.dispose();
+  player = new Player();
+  const dialog = new Dialog();
+  dialog.work = '/usr/' + game.id;
+  const data = new Uint8Array(game.data);
+  dialog.mem['/story/' + game.file] = data;
+  player.dialog = dialog;
+  if (resume) player.resume = { step: 'cmd', name: resume.name, time: resume.time };
+  if (game.format === 'zcode') player.dict = zDictionary(data);
+  try {
+    const mod = await import('./engines/' + ENGINES[game.format] + '.js');
+    const vm = await mod.default();
+    vm.start({ arguments: ['/story/' + game.file], Dialog: dialog, GlkOte: player });
+  } catch (e) {
+    player.say('[Could not start the interpreter: ' + (e && e.message || e) + ']');
+  }
+}
+
+function backToLibrary() {
+  $('sheet').hidden = true; $('play').hidden = true; $('lib').hidden = false; renderLibrary();
+}
+
+async function addFile(file, title) {
+  const buf = await file.arrayBuffer();
+  const b = new Uint8Array(buf);
+  const format = sniff(file.name, b);
+  if (!format) { alertNote('That file isn’t a story format this player knows.'); return null; }
+  const game = { id: 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), title: title || prettyTitle(file.name), file: file.name.replace(/[^\w.-]/g, '_'), format, size: b.length, added: Date.now(), lastPlayed: 0, data: buf };
+  await put('games', game);
+  try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch (e) {}
+  return game;
+}
+function alertNote(t) { $('libnote').textContent = t; }
+
+
+/* ---------------- IFComp shelf: entries from IFDB, downloaded on demand ---------------- */
+const PROXY = 'https://iplayif.com/proxy/?url=';
+const STORY_RE = /\.(z[1-8]|zblorb|zlb|ulx|gblorb|glb|blb|blorb|gam|t3|hex)$/i;
+// try the site directly; if the browser blocks it (CORS), go through Parchment's proxy
+// last resort for IFDB lookups: public CORS relays (IFDB sends no CORS header; Parchment's proxy only passes story files)
+const RELAYS = ['https://api.allorigins.win/raw?url=', 'https://corsproxy.io/?url='];
+async function getBytes(url, relays = []) {
+  for (const u of [url, PROXY + encodeURIComponent(url), ...relays.map((r) => r + encodeURIComponent(url))]) {
+    try { const r = await fetch(u); if (r.ok) return new Uint8Array(await r.arrayBuffer()); } catch (e) {}
+  }
+  throw new Error('download blocked');
+}
+let fflate = null;
+async function unzip(b) {
+  if (!fflate) fflate = await import('https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js');
+  const files = fflate.unzipSync(b, { filter: (f) => STORY_RE.test(f.name) && !/__MACOSX/.test(f.name) });
+  const best = Object.entries(files).sort((x, y) => y[1].length - x[1].length)[0];
+  if (!best) throw new Error('no story file in the zip');
+  return { name: best[0].split('/').pop(), data: best[1] };
+}
+async function fetchIfdbGame(e) {
+  let j; try { j = JSON.parse(new TextDecoder().decode(await getBytes('https://ifdb.org/viewgame?json&id=' + e.id, RELAYS))); } catch (err) { throw new Error('IFDB lookup blocked'); }
+  const links = ((j.ifdb && j.ifdb.downloads && j.ifdb.downloads.links) || []).filter((l) => l.isGame !== false);
+  const pick = links.find((l) => STORY_RE.test(l.url)) || links.find((l) => /\.zip$/i.test(l.url));
+  if (!pick) throw new Error('no playable file listed on IFDB');
+  let name = decodeURIComponent(pick.url.split('/').pop().split('?')[0]), data;
+  try { data = await getBytes(pick.url, RELAYS); } catch (err) { throw new Error('file download blocked'); }
+  if (data[0] === 0x50 && data[1] === 0x4b) ({ name, data } = await unzip(data));
+  return addFile(new File([data], name), e.t);
+}
+let shelf = null, shelfQ = '', shelfTop = false;
+async function renderShelf() {
+  if (!shelf) shelf = await (await fetch('games/ifcomp.json')).json();
+  const cont = $('cont'), list = $('list'); cont.textContent = ''; list.textContent = '';
+  document.querySelector('#lib .sect').hidden = true;
+  const head = document.createElement('div'); head.className = 'shelfhead';
+  head.innerHTML = '<div class="acts"><button class="btn" id="shBack">\u2190 library</button><button class="btn quiet" id="shTop" style="margin-left:auto"></button></div><input id="shQ" type="search" placeholder="search title, author, year" autocomplete="off">';
+  cont.append(head);
+  $('shBack').addEventListener('click', () => { shelf = shelf; libView = 'lib'; renderLibrary(); });
+  const top = $('shTop'); top.textContent = shelfTop ? 'top 3 only \u2713' : 'top 3 only';
+  top.addEventListener('click', () => { shelfTop = !shelfTop; renderShelf(); });
+  const q = $('shQ'); q.value = shelfQ;
+  const draw = () => {
+    list.textContent = '';
+    const words = shelfQ.toLowerCase().split(/\s+/).filter(Boolean);
+    const rows = shelf.filter((e) => (!shelfTop || e.p <= 3) && words.every((w) => (e.t + ' ' + e.a + ' ' + e.y + ' ' + e.s).toLowerCase().includes(w)))
+      .sort((a, b) => b.y - a.y || a.p - b.p).slice(0, 150);
+    let yr = 0;
+    for (const e of rows) {
+      if (e.y !== yr) { yr = e.y; const h = document.createElement('div'); h.className = 'lbl yr'; h.textContent = 'IFCOMP ' + yr; list.append(h); }
+      const b = document.createElement('button'); b.className = 'srow';
+      b.innerHTML = '<span class="t"></span><span class="meta"></span>';
+      b.querySelector('.t').textContent = (e.p <= 3 ? ['\u2460', '\u2461', '\u2462'][e.p - 1] + ' ' : '') + e.t;
+      b.querySelector('.meta').textContent = e.a + ' \u00b7 ' + e.s + ' \u00b7 #' + e.p;
+      b.addEventListener('click', async () => {
+        if (b.dataset.busy) return; b.dataset.busy = 1;
+        const m = b.querySelector('.meta'), was = m.textContent; m.textContent = 'downloading\u2026';
+        try { const g = await fetchIfdbGame(e); if (g) { libView = 'lib'; start(g); } else m.textContent = 'not a format Lamplit can play'; }
+        catch (err) { m.textContent = 'couldn\u2019t download: ' + err.message; setTimeout(() => { m.textContent = was; delete b.dataset.busy; }, 4000); return; }
+        delete b.dataset.busy;
+      });
+      list.append(b);
+    }
+    if (!rows.length) { const n = document.createElement('p'); n.className = 'note'; n.textContent = 'Nothing matches.'; list.append(n); }
+  };
+  q.addEventListener('input', () => { shelfQ = q.value; draw(); });
+  draw();
+}
+let libView = 'lib';
+
+async function renderLibrary() {
+  if (libView === 'ifcomp') return renderShelf();
+  document.querySelector('#lib .sect').hidden = false;
+  let games = [];
+  try { games = await all('games'); } catch (e) { alertNote(e && e.message === 'blocked' ? 'Lamplit is open in another tab. Close it and reload this page.' : 'Storage isn’t available in this browser view, so games can’t be kept.'); }
+  games.sort((a, b) => (b.lastPlayed || b.added) - (a.lastPlayed || a.added));
+  // saves per game: newest first, from the files the interpreter wrote under /usr/<game id>/
+  const saves = {};
+  try {
+    for (const f of await all('files')) {
+      const m = f.path.match(/^\/usr\/([^/]+)\/(.+)\.glksave$/); if (!m) continue;
+      (saves[m[1]] = saves[m[1]] || []).push({ name: m[2], time: f.time || 0 });
+    }
+    for (const k in saves) saves[k].sort((a, b) => b.time - a.time);
+  } catch (e) {}
+  const saveNote = (g) => { const l = saves[g.id]; return l ? ' · ' + (l.length > 1 ? l.length + ' saves, newest ' : 'saved ') + ago(l[0].time) : ''; };
+  const btn = (label, kind, fn, aria) => {
+    const b = document.createElement('button'); b.className = 'btn' + (kind ? ' ' + kind : ''); b.textContent = label;
+    if (aria) b.setAttribute('aria-label', aria); b.addEventListener('click', fn); return b;
+  };
+  // continue (newest save) or play, plus "new" when there are saves
+  const playActs = (g, acts) => {
+    const sv = saves[g.id];
+    if (sv) { const c = btn('continue', 'pri', () => start(g, sv[0]), 'Continue ' + g.title); c.title = 'Restores \u201c' + sv[0].name + '\u201d'; acts.append(c, btn('new game', '', () => start(g), 'New game of ' + g.title)); }
+    else acts.append(btn(g.lastPlayed ? 'play' : 'start', 'pri', () => start(g), 'Play ' + g.title));
+  };
+  const cont = $('cont'), list = $('list');
+  cont.textContent = ''; list.textContent = '';
+  const recent = games.find((g) => g.lastPlayed);
+  if (recent) {
+    const h = document.createElement('div'); h.className = 'cont';
+    const sv = saves[recent.id];
+    h.innerHTML = '<div class="lbl" style="font-size:11px">LAST PLAYED</div><h1></h1><div class="meta"></div><div class="acts"></div>';
+    h.querySelector('h1').textContent = recent.title;
+    h.querySelector('.meta').textContent = FMT_LABEL[recent.format] + ' · played ' + ago(recent.lastPlayed) + saveNote(recent);
+    playActs(recent, h.querySelector('.acts'));
+    cont.append(h);
+  }
+  if (!games.length) {
+    const e = document.createElement('div'); e.className = 'empty';
+    e.innerHTML = 'No games yet. Tap <b>+ add</b> to pick a story file from your phone, or find one among the IFComp games below.';
+    list.append(e);
+  }
+  for (const g of games) {
+    const row = document.createElement('div'); row.className = 'row';
+    const open = document.createElement('button');
+    open.innerHTML = '<span class="t"></span><span class="meta"></span>';
+    open.querySelector('.t').textContent = g.title;
+    open.querySelector('.meta').textContent = FMT_LABEL[g.format] + ' · ' + kb(g.size) + (g.lastPlayed ? ' · played ' + ago(g.lastPlayed) : ' · not started') + saveNote(g);
+    // with saves, tapping a game continues from the newest one; "new" starts over
+    const sv = saves[g.id];
+    open.addEventListener('click', () => start(g, sv && sv[0]));
+    const acts = document.createElement('div'); acts.className = 'acts';
+    playActs(g, acts);
+    const rm = btn('remove', 'quiet', async () => {
+      if (rm.dataset.sure) { await del('games', g.id); renderLibrary(); }
+      else { rm.dataset.sure = '1'; rm.textContent = 'sure?'; rm.classList.add('warn'); setTimeout(() => { if (rm.isConnected) { delete rm.dataset.sure; rm.textContent = 'remove'; rm.classList.remove('warn'); } }, 3000); }
+    }, 'Remove ' + g.title);
+    rm.style.marginLeft = 'auto'; acts.append(rm);
+    row.append(open, acts); list.append(row);
+  }
+  const sh = document.createElement('button'); sh.className = 'btn'; sh.style.marginTop = '18px'; sh.textContent = 'browse IFComp games \u2192';
+  sh.addEventListener('click', () => { libView = 'ifcomp'; renderShelf(); }); list.append(sh);
+}
+const kb = (n) => n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.round(n / 1024) + ' KB';
+function ago(t) {
+  const s = (Date.now() - t) / 1000;
+  if (s < 90) return 'just now'; if (s < 3600) return Math.round(s / 60) + ' min ago'; if (s < 86400) return Math.round(s / 3600) + ' h ago';
+  return Math.round(s / 86400) + ' days ago';
+}
+
+/* ---------------- menu sheet ---------------- */
+function openMenu() {
+  const pan = $('pan'); pan.textContent = '';
+  const items = [
+    ['Undo', '', () => cmd('undo')],
+    ['Save', '', () => cmd('save')],
+    ['Restore', '', () => cmd('restore')],
+    ['Restart', '', () => current && start(current)],
+    ['Fullscreen', document.fullscreenElement ? 'on' : (fsRefused ? 'not allowed here' : 'off'), () => toggleFullscreen(), true],
+    ['Theme', themeName(), () => openThemes(), true]
+  ];
+  for (const [label, val, fn, stay] of items) {
+    const b = document.createElement('button'); b.className = 'it' + (val ? ' on' : '');
+    b.append(label); if (val) { const s = document.createElement('span'); s.textContent = val; b.append(s); }
+    b.addEventListener('click', () => { if (!stay) closeMenu(); fn(); });
+    pan.append(b);
+  }
+  $('sheet').hidden = false;
+}
+let fsRefused = false;
+async function toggleFullscreen() {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+    fsRefused = false;
+  } catch (e) { fsRefused = true; }
+  setTimeout(openMenu, 250);
+}
+document.addEventListener('fullscreenchange', () => { fit(); if (!$('sheet').hidden) openMenu(); });
+function closeMenu() { $('sheet').hidden = true; showBar(1500); }
+function cmd(text) {
+  if (!player || !player.inputReq || player.inputReq.type !== 'line' || player.promptMode) return;
+  player.input.value = text; player.submit();
+}
+const THEMES = [['lamplight','Lamplight','#F4EFE4','#8A4F0F','#1E1A15'], ['vellum','Vellum','#F3F1EC','#2F5D50','#1F1D1A'], ['lantern','Lantern','#1A1611','#E3A84E','#ECE2CC'], ['phosphor','Phosphor','#0B110C','#C9FFB8','#8EF29B'], ['amber','Amber CRT','#140D05','#FFD995','#FFB547'], ['paperback','Paperback','#FBFBF9','#2346B5','#141414'], ['night','Night','#14171C','#7CC4B8','#DCE2EA']];
+// families each theme needs beyond the two that always load
+const THEME_FONTS = {
+  lamplight: 'Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;1,7..72,400&family=IBM+Plex+Mono:wght@400;700',
+  lantern: 'Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;1,7..72,400&family=IBM+Plex+Mono:wght@400;700',
+  phosphor: 'IBM+Plex+Mono:ital,wght@0,400;0,700;1,400', amber: 'IBM+Plex+Mono:ital,wght@0,400;0,700;1,400',
+  paperback: 'Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&family=Inter:wght@400;700',
+  night: 'Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=IBM+Plex+Mono:wght@400;700'
+};
+const fontsLoaded = new Set();
+function loadThemeFonts(id) {
+  const f = THEME_FONTS[id]; if (!f || fontsLoaded.has(f)) return; fontsLoaded.add(f);
+  const l = document.createElement('link'); l.rel = 'stylesheet';
+  l.href = 'https://fonts.googleapis.com/css2?family=' + f + '&display=swap'; document.head.append(l);
+}
+function themeId() { return { light: 'vellum', dark: 'lantern' }[prefs.theme] || prefs.theme; }
+function themeName() { const t = THEMES.find((t) => t[0] === themeId()); return t ? t[1].toLowerCase() : 'auto'; }
+function applyTheme() {
+  const id = themeId(), root = document.documentElement;
+  root.classList.remove('t-light', 't-dark', ...THEMES.map((t) => 'th-' + t[0]));
+  if (id) { root.classList.add('th-' + id); loadThemeFonts(id); }
+  // the canvas behind the page (overscroll, browser bars) follows the theme too
+  let m = document.querySelector('meta[name=theme-color]');
+  if (!m) { m = document.createElement('meta'); m.name = 'theme-color'; document.head.append(m); }
+  m.content = getComputedStyle(root).getPropertyValue('--bg').trim() || '#F3F1EC';
+  if (player) requestAnimationFrame(() => player.paint && player.paint());
+}
+// theme list: tapping one applies it at once, so you can try them against the story behind the sheet
+if (document.fonts) document.fonts.addEventListener('loadingdone', () => { if (player && player.paint) player.paint(); });
+function openThemes() {
+  const pan = $('pan'); pan.textContent = '';
+  const back = document.createElement('button'); back.className = 'it'; back.append('\u2190 Back');
+  back.addEventListener('click', () => openMenu()); pan.append(back);
+  const opts = [[undefined, 'Auto', 'light-dark(#F3F1EC,#1A1611)', 'light-dark(#2F5D50,#E3A84E)', '', 'follows your phone · Vellum / Lantern'], ...THEMES];
+  for (const [id, name, bg, ac, ink, note] of opts) {
+    const b = document.createElement('button');
+    const cur = (themeId() || undefined) === id;
+    b.className = 'it' + (cur ? ' on cur' : '');
+    const nm = document.createElement('span'); nm.className = 'nm';
+    const sw = document.createElement('b'); sw.className = 'sw'; sw.style.background = bg;
+    const dot = document.createElement('i'); dot.style.background = ac; sw.append(dot);
+    nm.append(sw, name);
+    nm.style.cssText = 'font:inherit;color:inherit';
+    b.append(nm);
+    if (cur || note) { const s = document.createElement('span'); s.textContent = cur ? '\u2713' : note; b.append(s); }
+    b.addEventListener('click', () => { prefs.theme = id; savePrefs(); applyTheme(); openThemes(); });
+    pan.append(b);
+  }
+}
+
+
+/* ---------------- keyboard size ---------------- */
+// Largest height seen without the keyboard; a much smaller height means the page was resized for the keyboard.
+let fullH = 0, seenTop = 0, lastPan = 0;
+function viewH() { return window.visualViewport ? window.visualViewport.height : window.innerHeight; }
+// Inside the Claude viewer the keyboard (plus Chrome's autofill bar) is laid over the page and the page is pushed up.
+// Ask the browser how much of the app is actually on screen; fall back to a guess.
+if ('IntersectionObserver' in window) {
+  const io = new IntersectionObserver((es) => {
+    const e = es[es.length - 1];
+    const top = Math.max(0, Math.round(e.intersectionRect.top - e.boundingClientRect.top));
+    if (top !== seenTop) { seenTop = top; if (top > 0 && player && document.activeElement === player.input) lastPan = top; if (player && !$('play').hidden) requestAnimationFrame(() => player.reanchor()); }
+  }, { threshold: Array.from({ length: 201 }, (_, i) => i / 200) });
+  io.observe(document.getElementById('app'));
+}
+function keyboardPan() {
+  const touch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+  const typing = player && document.activeElement === player.input;
+  if (!touch || !typing) return 0;
+  if (fullH - viewH() > 120) return 0; // the page shrank for the keyboard: nothing is hidden
+  if (!prefs.kb && seenTop > 0) return seenTop; // measured: this much of the top is pushed off screen
+  return Math.round(fullH * (prefs.kb || 0.55)) - 20; // guess: keyboard + autofill bar
+}
+
+/* ---------------- boot ---------------- */
+function fit() {
+  const h = viewH();
+  const typing = document.activeElement && document.activeElement.tagName === 'INPUT';
+  if (!typing || !fullH) fullH = typing ? Math.max(fullH, h) : h;
+  document.documentElement.style.setProperty('--vh', Math.round(h) + 'px');
+  if (player && !$('play').hidden) requestAnimationFrame(() => player.reanchor());
+}
+if (window.visualViewport) window.visualViewport.addEventListener('resize', fit);
+window.addEventListener('resize', fit);
+fit(); applyTheme();
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => player && player.reanchor());
+$('addBtn').addEventListener('click', () => $('file').click());
+$('file').addEventListener('change', async (e) => {
+  const f = e.target.files && e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  const g = await addFile(f).catch(() => null);
+  if (g) start(g); else renderLibrary();
+});
+$('back').addEventListener('click', backToLibrary);
+$('menuBtn').addEventListener('click', openMenu);
+$('sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') closeMenu(); });
+setTimeout(() => { const b = $('boot'); if (b) b.remove(); }, 2500);
+renderLibrary().finally(() => { const b = $('boot'); if (b) b.remove(); });
