@@ -10,7 +10,7 @@ Open http://localhost:8000. (A service worker needs `localhost` or HTTPS.)
 
 ## Install on a phone
 
-Host `www/` on any static HTTPS host (GitHub Pages, Netlify, ...), open it in Chrome and choose *Add to Home screen* / *Install app*. After the first visit the app and engines work offline (`www/sw.js`). Games and saves live in the browser's storage.
+`www/` is deployed to GitHub Pages by `.github/workflows/pages.yml` on every push to `main` (Settings → Pages → Source: *GitHub Actions*). Any static HTTPS host works too. Open the site it in Chrome and choose *Add to Home screen* / *Install app*. After the first visit the app and engines work offline (`www/sw.js`). Games and saves live in the browser's storage.
 
 ## Notes
 
