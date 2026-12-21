@@ -1,0 +1,16 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "serve",
+      "detail": "Serve www/ at http://localhost:8000",
+      "type": "shell",
+      "command": "python3 -m http.server 8000 --directory www",
+      "isBackground": true,
+      "problemMatcher": [],
+      "presentation": { "reveal": "always", "panel": "dedicated" },
+      "runOptions": { "runOn": "folderOpen" },
+      "group": { "kind": "build", "isDefault": true }
+    }
+  ]
+}
