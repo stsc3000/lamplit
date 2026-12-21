@@ -191,7 +191,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(-
 </section>
 
 <style>
-#sheet{position:fixed;inset:0;background:rgba(0,0,0,.28);display:flex;align-items:flex-end;justify-content:center;z-index:5}
+#sheet{position:fixed;inset:0;padding-bottom:env(keyboard-inset-height,0px);background:rgba(0,0,0,.28);display:flex;align-items:flex-end;justify-content:center;z-index:5}
 #sheet .pan{outline:0;width:100%;max-width:var(--col);background:var(--bg);border-radius:16px 16px 0 0;padding:10px 24px 28px;animation:up .22s cubic-bezier(.2,.8,.2,1)}
 @keyframes up{from{transform:translateY(30px);opacity:0}}
 #sheet .it{display:flex;justify-content:space-between;align-items:center;width:100%;min-height:50px;border:0;border-bottom:1px dotted var(--rule);background:none;cursor:pointer;font:18px var(--story);text-align:left;padding:0}

@@ -1272,7 +1272,7 @@ async function toggleFullscreen() {
   } catch (e) { fsRefused = true; }
   setTimeout(openMenu, 250);
 }
-document.addEventListener('fullscreenchange', () => { fit(); if (!$('sheet').hidden) openMenu(); });
+document.addEventListener('fullscreenchange', () => { keyboardMode(); fit(); if (!$('sheet').hidden) openMenu(); });
 function openHelp() {
   const pan = $('pan'); pan.textContent = '';
   const d = document.createElement('div'); d.className = 'help';
@@ -1358,7 +1358,19 @@ function openThemes() {
 /* ---------------- keyboard size ---------------- */
 // Largest height seen without the keyboard; a much smaller height means the page was resized for the keyboard.
 let fullH = 0, seenTop = 0, lastPan = 0;
-function viewH() { return window.visualViewport ? window.visualViewport.height : window.innerHeight; }
+// In fullscreen, Chrome on Android takes away more than the keyboard's height, which leaves a gap above it. There, have the
+// keyboard laid over the page instead and subtract its real height. (Needs https or localhost; without it the gap stays.)
+const vk = navigator.virtualKeyboard;
+function viewH() {
+  const h = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+  return vk && vk.overlaysContent ? h - vk.boundingRect.height : h;
+}
+function keyboardMode() {
+  const over = !!document.fullscreenElement;
+  if (!vk || vk.overlaysContent === over) return;
+  const a = document.activeElement; if (a && a.tagName === 'INPUT') a.blur(); // it only takes effect when the keyboard opens again
+  vk.overlaysContent = over;
+}
 // Inside the Claude viewer the keyboard (plus Chrome's autofill bar) is laid over the page and the page is pushed up.
 // Ask the browser how much of the app is actually on screen; fall back to a guess.
 if ('IntersectionObserver' in window) {
@@ -1388,6 +1400,7 @@ function fit() {
 }
 if (window.visualViewport) window.visualViewport.addEventListener('resize', fit);
 window.addEventListener('resize', fit);
+if (vk) vk.addEventListener('geometrychange', fit);
 fit(); applyTheme(); applySize();
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => player && player.reanchor());
 $('addBtn').addEventListener('click', () => $('file').click());
