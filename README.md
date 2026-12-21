@@ -4,7 +4,8 @@ A minimal interactive fiction player for phones, as a plain static web app / PWA
 
 ## Run
 
-    python3 -m http.server 8000 --directory www
+    npm install
+    npm start
 
 Open http://localhost:8000. (A service worker needs `localhost` or HTTPS.) In VS Code the same thing is the default build task (Cmd+Shift+B).
 

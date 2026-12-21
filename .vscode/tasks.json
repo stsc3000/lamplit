@@ -5,7 +5,7 @@
       "label": "serve",
       "detail": "Serve www/ at http://localhost:8000",
       "type": "shell",
-      "command": "python3 -m http.server 8000 --directory www",
+      "command": "npm start",
       "isBackground": true,
       "problemMatcher": [],
       "presentation": { "reveal": "always", "panel": "dedicated" },
