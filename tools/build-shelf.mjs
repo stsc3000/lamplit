@@ -1,7 +1,7 @@
 // Builds www/games/shelf.json, the "Find games" list, from the copy of the IFDB database on the IF Archive:
 // every game on IFDB that the interpreters here can run and that the IF Archive has.
 // Fields: t title, a author, y year, id IFDB id, s system, r rating, n votes, m minutes, g genre, d blurb, l language if not
-// English, c [IFComp year, place], b good for beginners, x sexual content, u download, f file in the zip.
+// English, c [IFComp year, place], b good for beginners (above 1: our picks, highest first), x sexual content, u download, f file in the zip.
 //   node tools/build-shelf.mjs                 newest copy (about 36 MB, new ones appear every three months)
 //   node tools/build-shelf.mjs dump.zip        a copy you already have
 //   add --check to ask the IF Archive whether each game file is still there (one short request per game,
@@ -83,6 +83,8 @@ function archived(url) {
 }
 // made with a system whose story files run here, whatever the download is labelled as
 const PARSER = /^(inform|tads|hugo|adrift|zil|dialog)/i;
+// our own picks, shown first under "good first games", in this order
+const PICKS = ['qzftg3j8nh5f34i2' /* 9:05 */, 'j0sata4yi32bi2xj' /* The Bat */, 'z9mk3i7w95wtdqnz' /* So, You've Never Played a Text Adventure Before, Huh? */];
 function entry(g, comp) {
   // links to the game itself that can run here; bit 0 of attrs marks a game file, compression a packed one
   const runs = (links.get(g.id) || []).filter((l) => (l.attrs & 1) && RUNS[formats.get(l.fmtid)]).sort((a, b) => a.displayorder - b.displayorder);
@@ -99,6 +101,7 @@ function entry(g, comp) {
   if (min.length) e.m = (min[(min.length - 1) >> 1] + min[min.length >> 1]) / 2; // the median
   const tagged = (re) => (tags.get(g.id) || []).some((t) => re.test(t.tag));
   if (tagged(/\bbeginners?\b(?!.*comp)/i) && e.n >= 5) e.b = 1; // players' own "good for beginners" and the like
+  if (PICKS.includes(g.id)) e.b = 1 + PICKS.length - PICKS.indexOf(g.id);
   if (tagged(/^(sexual content|explicit sex|sex|aif|adult|pornograph\w*|erotica?)$/i)) e.x = 1;
   const lang = (g.language || 'en').toLowerCase().split(/[-_, ]/)[0]; if (lang !== 'en') e.l = lang;
   if (comp) e.c = comp;

@@ -1083,7 +1083,7 @@ async function renderShelf() {
     const words = fold(find.q).split(/\s+/).filter(Boolean), whole = words.join(' '), comp = find.show === 'ifcomp';
     const list = shelf.filter((e) => (!find.lang || (e.l || 'en') === find.lang) && words.every((w) => e.words.includes(w)) &&
       (find.show === 'all' || (find.show === 'first' && e.b) || (find.show === 'short' && e.m && e.m < 120) || (comp && e.c && (!find.year || e.c[0] === find.year))));
-    const order = find.best ? (a, b) => rank(b) - rank(a) : comp ? (a, b) => b.c[0] - a.c[0] || (a.c[1] || 999) - (b.c[1] || 999) : (a, b) => b.y - a.y || rank(b) - rank(a);
+    const order = find.best ? (a, b) => (find.show === 'first' ? b.b - a.b : 0) || rank(b) - rank(a) : comp ? (a, b) => b.c[0] - a.c[0] || (a.c[1] || 999) - (b.c[1] || 999) : (a, b) => b.y - a.y || rank(b) - rank(a);
     // when searching, games whose title fits come before those where only the author or genre does
     const fit = (e) => !whole ? 0 : e.key === whole ? 3 : e.key.startsWith(whole) ? 2 : e.key.includes(whole) ? 1 : 0;
     return list.sort((a, b) => fit(b) - fit(a) || order(a, b));
@@ -1105,7 +1105,7 @@ async function renderShelf() {
     } else {
       const rows = matches(), end = el('div'); let shown = 0, yr = 0;
       $('shCount').textContent = rows.length.toLocaleString('en') + (rows.length === 1 ? ' game' : ' games');
-      const hint = { first: 'Marked as good for beginners by players on IFDB.', short: 'Only games whose length players have noted.', ifcomp: 'IFComp is a yearly contest for short text games, since 1995. The public votes for the winner. Missing places are mostly browser games, which lamplit can\u2019t run.' }[find.show];
+      const hint = { first: 'Our favourites first, then games that players on IFDB recommend to beginners.', short: 'Only games whose length players have noted.', ifcomp: 'IFComp is a yearly contest for short text games, since 1995. The public votes for the winner. Missing places are mostly browser games, which lamplit can\u2019t run.' }[find.show];
       if (hint) list.append(el('p', 'note hint', hint));
       list.append(end);
       const more = () => {
