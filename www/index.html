@@ -174,18 +174,22 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(-
 #sugg button+button{background:linear-gradient(var(--sep),var(--sep)) left center/1px 14px no-repeat}
 #sugg button:first-child{font-weight:700}
 @keyframes fade{from{opacity:0}}
-#cmd{text-shadow:var(--glow);flex:none;display:flex;align-items:center;gap:10px;padding:0 24px calc(8px + env(safe-area-inset-bottom));font-size:17px}
+#cmd{text-shadow:var(--glow);flex:none;display:flex;align-items:flex-start;line-height:22px;gap:10px;padding:0 24px calc(8px + env(safe-area-inset-bottom));font-size:17px}
+#cmd .p,#cmd .tag{padding:7px 0}
 #cmd .p{color:var(--ac);font-weight:700}
 #cmd .tag{color:var(--mu);white-space:nowrap}
-.ov{position:relative;flex:1;display:flex;height:36px}
-#in{flex:1;border:0;outline:0;background:none;padding:0;margin:0;font:17px/1 var(--ui);letter-spacing:0;color:var(--ink);caret-color:var(--ac)}
+/* the field is one line and invisible; the text you see is drawn in #mir, which wraps and grows */
+.ov{position:relative;flex:1}
+#in{position:absolute;inset:0;width:100%;height:100%;border:0;outline:0;background:none;padding:0;margin:0;font:17px/1 var(--ui);letter-spacing:0;color:var(--ink);caret-color:var(--ac)}
 #in::placeholder{color:var(--ghost);opacity:1}
 .clean #in{color:transparent;-webkit-text-fill-color:transparent;caret-color:transparent}
 .clean #in::placeholder{-webkit-text-fill-color:var(--ghost)}
-#mir{position:absolute;inset:0;display:flex;align-items:center;pointer-events:none;white-space:pre;overflow:hidden;font:17px/1 var(--ui)}
+#mir{position:relative;min-height:36px;max-height:124px;padding:7px 0;pointer-events:none;white-space:break-spaces;overflow-wrap:anywhere;overflow:hidden;font:17px/22px var(--ui)}
+#mir .word{white-space:pre}
+#mir .cur.end{margin-right:0}
 #mir .typed{color:transparent}.clean #mir .typed{color:var(--ink)}
-#mir .gh{pointer-events:auto;border:0;background:none;padding:0;margin:0;font:inherit;color:var(--ghost);cursor:pointer;white-space:pre}
-.cur{display:none;width:.6em;height:1.15em;margin-right:-.6em;background:var(--ac);opacity:.75;animation:blink 1.05s steps(1) infinite}
+#mir .gh{pointer-events:auto;color:var(--ghost);cursor:pointer}
+.cur{display:none;width:.6em;height:1.15em;margin:-3px -.6em -3px 0;vertical-align:-.22em;background:var(--ac);opacity:.75;animation:blink 1.05s steps(1) infinite}
 .clean .ov:focus-within .cur{display:inline-block}
 @keyframes blink{50%{opacity:0}}
 </style>

@@ -693,17 +693,29 @@ class Player {
     else if (partial && s[0] && s[0].toLowerCase().startsWith(v.trim().toLowerCase())) ghost = s[0].slice(v.trim().length);
     this.best = s[0] || null;
     const i = this.input.selectionStart == null ? v.length : this.input.selectionStart;
+    const tall = this.mir.clientHeight, atEnd = this.box.scrollHeight - this.box.scrollTop - this.box.clientHeight < 3;
     this.mir.textContent = '';
     const typedA = document.createElement('span'); typedA.className = 'typed'; typedA.textContent = v.slice(0, i);
     const cur = document.createElement('span'); cur.className = 'cur';
     const typedB = document.createElement('span'); typedB.className = 'typed'; typedB.textContent = v.slice(i);
     this.mir.append(typedA, cur, typedB);
-    if (ghost && i === v.length) {
-      const g = document.createElement('button'); g.type = 'button'; g.className = 'gh'; g.textContent = ghost; g.setAttribute('aria-label', tr('Complete: {0}', s[0]));
-      g.addEventListener('pointerdown', (e) => e.preventDefault());
-      g.addEventListener('click', () => { if (!this.dragged) this.accept1(s[0]); });
-      this.mir.append(g);
+    if (i === v.length) {
+      // the word being typed, the cursor and the rest of the word stay together when the line wraps
+      const tail = (v.match(/\S{1,20}$/) || [''])[0], word = document.createElement('span'); word.className = 'word typed';
+      typedA.textContent = v.slice(0, v.length - tail.length); word.append(tail, cur); this.mir.append(word);
+      if (!tail && !ghost) cur.classList.add('end'); // takes up room, so it moves to the next line instead of past the edge
+      const [, first, rest] = ghost.match(/^(\S*)([^]*)$/);
+      for (const [text, to] of [[first, word], [rest, this.mir]]) {
+        if (!text) continue;
+        const g = document.createElement('span'); g.className = 'gh'; g.textContent = text;
+        g.addEventListener('pointerdown', (e) => e.preventDefault());
+        g.addEventListener('click', () => { if (!this.dragged) this.accept1(s[0]); });
+        to.append(g);
+      }
     }
+    // a very long command: keep the line with the cursor in view
+    this.mir.scrollTop = Math.max(0, cur.offsetTop + cur.offsetHeight + 7 - this.mir.clientHeight);
+    if (atEnd && this.mir.clientHeight > tall) this.box.scrollTop = this.box.scrollHeight; // the command grew: don't cover the last line
     const bar = $('sugg'); const keys = s.join('|');
     if (bar._k !== keys) {
       bar._k = keys; bar.textContent = '';
@@ -784,6 +796,16 @@ class Player {
         return;
       }
       this.histPos = null; this.paint();
+    });
+    // the field doesn't know its text is drawn on several lines, so find the tapped place in the drawing
+    on(this.input, 'click', (e) => {
+      if (this.charMode || this.mir.clientHeight < 40 || !document.caretRangeFromPoint) return;
+      this.input.style.pointerEvents = 'none'; this.mir.style.pointerEvents = 'auto';
+      const r = document.caretRangeFromPoint(e.clientX, e.clientY);
+      this.input.style.pointerEvents = this.mir.style.pointerEvents = '';
+      if (!r || !this.mir.contains(r.startContainer)) return;
+      const to = document.createRange(); to.setStart(this.mir, 0); to.setEnd(r.startContainer, r.startOffset);
+      const at = Math.min(this.input.value.length, String(to).length); this.input.setSelectionRange(at, at);
     });
     ['keyup', 'click', 'focus', 'select'].forEach((ev) => on(this.input, ev, () => this.paint()));
     on(this.input, 'focus', () => { hideBar(); [350, 750, 1300].forEach((ms) => setTimeout(() => this.reanchor(), ms)); });

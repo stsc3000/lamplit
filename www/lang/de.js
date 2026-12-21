@@ -51,7 +51,7 @@ export default {
   'CREDIT_HTML': 'Einträge, Beschreibungen, Bewertungen und Spieldauer stammen von der <a href="https://ifdb.org" target="_blank" rel="noopener">IFDB</a> und ihrer Community, <a href="https://creativecommons.org/licenses/by/3.0/us/" target="_blank" rel="noopener">CC BY 3.0 US</a>, teils gekürzt. Die Spiele kommen direkt vom <a href="https://ifarchive.org" target="_blank" rel="noopener">IF Archive</a> und gehören ihren Autorinnen und Autoren.',
 
   // playing
-  'Menu': 'Menü', 'Back to library': 'Zurück zur Bibliothek', 'Command': 'Befehl', 'Complete: {0}': 'Ergänzen: {0}',
+  'Menu': 'Menü', 'Back to library': 'Zurück zur Bibliothek', 'Command': 'Befehl',
   'type, or tap a word': 'tippe etwas oder ein Wort an', 'or type a key': 'oder drück eine Taste', 'name it': 'Name dafür', 'which one?': 'welcher?',
   'continue ⏎': 'weiter ⏎', 'select ⏎': 'öffnen ⏎', 'back': 'zurück',
   'save as': 'speichern als', 'restore': 'laden', 'transcript': 'Mitschrift', 'file': 'Datei',

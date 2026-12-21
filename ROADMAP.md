@@ -44,11 +44,17 @@ A minimal, beautiful interactive fiction player for Android (a PWA).
 10. **Glulx dictionary** for spoiler-safe autocomplete (scan for the Inform dictionary table; 1-byte and 4-byte character variants).
 11. **Backup and restore** of the whole library as one file.
 12. **Installable app**: web manifest and offline support for the browser version, and/or the Capacitor APK.
+13. **Author filter** in find games: tap an author to see all their games, with a link to share (such as everything by Ryan Veeder).
+14. **Typo rescue**: when the game doesn't know a word ("exmaine lamp"), offer the corrected command to tap. Z-code first, using the game's own dictionary; Glulx needs no. 10.
+15. **Tap a thing, get verbs**: tap *lamp* in the story and get whole commands to tap (examine lamp, take lamp, light lamp), so many turns need no keyboard and the story gets the space. Examine always comes first; the others only if the game knows the verb. To decide: how to keep today's "tap a word to add it to the command", for example only once something has been typed.
+16. **Notes**: one page of plain text per game, saved as you type and kept across saves and new games.
+    - Typing `* key is under the doormat` at the prompt saves a note instead of sending a command; the current place is added in front.
+    - Mobile and narrow windows: ⋯ → Notes opens the page to read and edit. Desktop: always visible in the margin beside the story.
+    - Mention the `*` on the empty page and in the help. Later: press and hold a sentence to copy it into the notes; include notes in the backup (no. 11).
 
 ## Later
 
 - Map (manual, assisted: suggested next room, free placement, irregular links, up/down area tags, walk here)
-- Notes per room and per game
 - Pictures and sound inside games
 - "Open with" for story files (native wrapper)
 - Slot-aware suggestions from game grammar tables (Inform), inventory tracking
