@@ -244,7 +244,16 @@ class Player {
       const dv = document.createElement('div'); dv.className = 'div'; dv.setAttribute('aria-hidden', 'true'); dv.textContent = '· · ·';
       t.prepend(dv);
     }
+    // While the text doesn't yet fill the screen there is nothing to scroll: the page is bottom-aligned and the new
+    // text would just appear. Slide the page up by the same amount instead, so it feels like the same scroll-in.
+    const inner = $('inner'), span = () => inner.lastElementChild ? inner.lastElementChild.offsetTop + inner.lastElementChild.offsetHeight - inner.firstElementChild.offsetTop : 0;
+    const before = inner.firstElementChild ? span() : 0;
     this.story.append(t);
+    if (before > 0 && this.turnNo > 1) {
+      const room = this.box.clientHeight - 40; // the page keeps 40px of padding at the top
+      const shift = Math.min(span(), room) - Math.min(before, room);
+      if (shift > 2 && inner.animate) inner.animate([{ transform: 'translateY(' + shift + 'px)' }, { transform: 'none' }], { duration: 450, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    }
     this.anchor = t; this.userScrolled = false;
     this.turnNo++;
     this.trim();
