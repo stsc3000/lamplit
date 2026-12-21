@@ -1023,3 +1023,5 @@ $('menuBtn').addEventListener('click', openMenu);
 $('sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') closeMenu(); });
 setTimeout(() => { const b = $('boot'); if (b) b.remove(); }, 2500);
 renderLibrary().finally(() => { const b = $('boot'); if (b) b.remove(); });
+
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});

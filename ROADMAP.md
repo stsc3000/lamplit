@@ -1,6 +1,6 @@
 # Lamplit roadmap
 
-A minimal, beautiful interactive fiction player for Android (Chrome first, Capacitor wrapper later).
+A minimal, beautiful interactive fiction player for Android (a PWA).
 
 ## Done
 
@@ -25,7 +25,7 @@ A minimal, beautiful interactive fiction player for Android (Chrome first, Capac
 - Library: buttons for add / continue / new game / play / remove; storage note removed
 - In-game menu: keyboard options removed (always the clean keyboard, height measured automatically)
 - IFComp shelf (prototype): 773 playable-format entries from the IFComp finder, search + top 3 filter; tap → IFDB viewgame JSON → story file (zip unpacked with fflate) → library. **Blocked in Chrome** (IFDB sends no CORS header); Android app uses CapacitorHttp — untested. Fallback idea: bake download URLs into games/ifcomp.json
-- Capacitor Android project: visible-password + no-suggestions input, no Chrome autofill bar, page resizes for the keyboard, GitHub Actions APK build
+- Capacitor Android wrapper (since dropped in favour of the PWA): visible-password + no-suggestions input, no Chrome autofill bar, page resizes for the keyboard, GitHub Actions APK build
 
 ## MVP — must have
 

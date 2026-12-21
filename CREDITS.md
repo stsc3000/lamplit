@@ -2,7 +2,7 @@
 
 Lamplit is distributed under the **GNU General Public License, version 2** (see `LICENSE`).
 The whole app has to be GPL-2.0 because it bundles the TADS and Scare interpreters, which are GPL-2.0.
-The app's own code (`www/app.js`, `www/index.html`, the Android glue) may also be used under the MIT licence.
+The app's own code (`www/app.js`, `www/index.html`) may also be used under the MIT licence.
 
 No story files are bundled. Games are added by the player, or downloaded on request from IFDB / the IF Archive.
 
@@ -21,7 +21,6 @@ No story files are bundled. Games are added by the player, or downloaded on requ
 
 | Part | Licence |
 |---|---|
-| Capacitor (Android wrapper) | MIT |
 | fflate (unzipping downloaded games, loaded on demand) | MIT |
 
 ## Fonts (Google Fonts, SIL Open Font License 1.1)
