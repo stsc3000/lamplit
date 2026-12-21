@@ -27,7 +27,7 @@ export default {
   'Show': 'Anzeigen', 'IFComp year': 'IFComp-Jahr', 'Sort by': 'Sortieren', 'Language': 'Sprache',
   'all games': 'alle Spiele', 'good first games': 'für den Einstieg', 'under 2 hours': 'unter 2 Stunden', 'in my language': 'auf Deutsch',
   'all years': 'alle Jahre', 'best rated': 'bestbewertet', 'newest': 'neueste', 'by placing': 'nach Platz',
-  'English': 'Englisch', 'English and mine': 'Deutsch + Engl.', 'any language': 'alle Sprachen',
+  'English': 'Englisch', 'any language': 'alle Sprachen',
   '1 game': '1 Spiel', '{0} games': '{0} Spiele', 'show more': 'mehr anzeigen',
   'Our favourites first, then games that players on IFDB recommend to beginners.': 'Zuerst unsere Lieblinge, dann Spiele, die auf IFDB für den Einstieg empfohlen werden.',
   'Only games whose length players have noted.': 'Nur Spiele, deren Dauer schon jemand angegeben hat.',

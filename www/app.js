@@ -977,7 +977,7 @@ function alertNote(t) { $('libnote').textContent = t; }
 
 /* ---------------- Find games: the list is built in (tools/build-shelf.mjs); a game is downloaded from the IF Archive when you tap play ---------------- */
 let shelf = null, shelfOpen = null, shelfY = 0, shelfRows = 60, download = null;
-const find = { q: '', show: 'all', best: true, lang: lang === 'en' ? 'en' : 'mine', year: 0, pick: null }; // what the page is showing
+const find = { q: '', show: 'all', best: true, lang: '', year: 0, pick: null }; // what the page is showing
 const FILTERS = [['all', 'all games'], ['first', 'good first games'], ...(lang === 'en' ? [] : [['own', 'in my language']]), ['short', 'under 2 hours'], ['ifcomp', 'IFComp']];
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 const ordinal = (n) => lang === 'de' ? n + '. Platz' : n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
@@ -1011,7 +1011,7 @@ function gameRows(owned, before = () => '') {
 
   const row = (e) => {
     const box = el('div', 'srow'), top = el('button'), left = el('span'), more = el('div', 'more');
-    left.append(el('span', 't', e.t), el('span', 'meta', [before(e), e.a, e.y, owned.has(e.id) ? tr('in your library') : !e.u && tr('get it elsewhere')].filter(Boolean).join(' \u00b7 ')));
+    left.append(el('span', 't', e.t), el('span', 'meta', [before(e), e.a, e.y, e.l && langName(e.l), owned.has(e.id) ? tr('in your library') : !e.u && tr('get it elsewhere')].filter(Boolean).join(' \u00b7 ')));
     top.append(left); if (e.r) { const m = el('span', 'meta', num(e.r, 1) + ' / 5'); m.setAttribute('aria-label', tr('rated {0} out of 5', num(e.r, 1))); top.append(m); }
     box.append(top); top.setAttribute('aria-expanded', 'false');
     const link = (text, cls) => { const a = el('a', 'btn ' + cls, text); a.href = 'https://ifdb.org/viewgame?id=' + e.id; a.target = '_blank'; a.rel = 'noopener'; return a; };
@@ -1090,11 +1090,11 @@ async function renderShelf() {
   for (const [id, label] of FILTERS) { const b = el('button', 'chip', tr(label)); b.dataset.id = id; $('shShow').append(b); }
   const options = (sel, list) => { sel.textContent = ''; for (const [v, label] of list) { const o = el('option', '', label); o.value = v; sel.append(o); } };
   options($('shYear'), [[0, tr('all years')], ...[...new Set(shelf.filter((e) => e.c).map((e) => e.c[0]))].sort((a, b) => b - a).map((y) => [y, y])]);
-  options($('shLang'), [...(lang === 'en' ? [] : [['mine', tr('English and mine')]]), ['en', tr('English')], ['', tr('any language')], ...[...new Set(shelf.map((e) => e.l).filter(Boolean))].map((l) => [l, langName(l)]).sort((a, b) => a[1].localeCompare(b[1]))]);
+  options($('shLang'), [['', tr('any language')], ['en', tr('English')], ...[...new Set(shelf.map((e) => e.l).filter(Boolean))].map((l) => [l, langName(l)]).sort((a, b) => a[1].localeCompare(b[1]))]);
   const rows = gameRows(owned, (e) => find.show === 'ifcomp' && !find.best && e.c && e.c[1] ? ordinal(e.c[1]) : ''), row = rows.row;
   const matches = () => {
     const words = fold(find.q).split(/\s+/).filter(Boolean), whole = words.join(' '), comp = find.show === 'ifcomp';
-    const list = shelf.filter((e) => (find.show === 'own' ? e.l === lang : !find.lang || (e.l || 'en') === find.lang || (find.lang === 'mine' && (!e.l || e.l === lang))) && words.every((w) => e.words.includes(w)) &&
+    const list = shelf.filter((e) => (find.show === 'own' ? e.l === lang : !find.lang || (e.l || 'en') === find.lang) && words.every((w) => e.words.includes(w)) &&
       (find.show === 'all' || find.show === 'own' || (find.show === 'first' && e.b) || (find.show === 'short' && e.m && e.m < 120) || (comp && e.c && (!find.year || e.c[0] === find.year))));
     const order = find.best ? (a, b) => (find.show === 'first' ? b.b - a.b : 0) || rank(b) - rank(a) : comp ? (a, b) => b.c[0] - a.c[0] || (a.c[1] || 999) - (b.c[1] || 999) : (a, b) => b.y - a.y || rank(b) - rank(a);
     // when searching, games whose title fits come before those where only the author or genre does
