@@ -76,12 +76,31 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(-
 .row>button:first-child{padding:14px 0 10px!important}
 .shelfhead input{width:100%;margin:6px 0 4px;height:40px;border:0;border-bottom:1px solid var(--rule);background:none;color:var(--ink);font:16px var(--ui);outline:0}
 .lbl.yr{font-size:11px;margin:22px 0 4px}
-.srow{display:block;text-decoration:none;width:100%;text-align:left;border:0;border-bottom:1px dotted var(--rule);background:none;padding:10px 0;cursor:pointer;color:var(--ink)}
-.srow .t{display:block;font:18px/1.3 var(--story)}
+.shelfhead h1{font:600 30px/1.15 var(--story);margin:6px 0 2px}
+.shelfhead p{margin:0}
+.shelfhead .btn,.srow .btn{height:44px;text-decoration:none}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 4px}
+.chip{height:44px;padding:0 14px;border:1px solid var(--rule);border-radius:22px;background:none;color:var(--mu);font:14px var(--ui);cursor:pointer;white-space:nowrap}
+.chip[aria-pressed=true]{border-color:var(--ac);color:var(--ac);font-weight:700}
+.sortrow{display:flex;flex-wrap:wrap;align-items:center;gap:0 16px;min-height:44px}
+.sortrow .meta{margin-right:auto}
+.sortrow select{height:44px;border:0;background:var(--bg);color:var(--ac);font:14px var(--ui);cursor:pointer;max-width:11em}
+.note.hint{margin:4px 0 6px}
+@media (max-width:560px){.sortrow.three .meta{flex-basis:100%;padding-top:10px}}
+#list>div>.btn,#list>.acts .btn,#addBtn{height:44px}
+.srow{border-bottom:1px dotted var(--rule)}
+.srow>button{display:flex;justify-content:space-between;align-items:baseline;gap:16px;width:100%;text-align:left;border:0;background:none;padding:12px 0;cursor:pointer;color:var(--ink)}
+.srow .t{display:block;font:20px/1.3 var(--story)}.srow.open .t{font-weight:600}
+.srow>button>.meta{flex:none}
+.srow .more{padding-bottom:10px}
+.srow .blurb{margin:0 0 10px;font:18px/1.5 var(--story);text-wrap:pretty;overflow-wrap:break-word}
+.srow .note{margin:8px 0 0}
+.fetch{height:1px;background:var(--rule);margin-top:16px}.fetch i{display:block;height:2px;width:0;background:var(--ac);transition:width .2s}
+.note a{color:inherit}
 .note{font-size:12.5px;color:var(--mu);margin-top:22px;line-height:1.5}
 </style>
 <section id="lib">
-  <div class="bar"><div class="wm" style="flex:1;padding-left:14px">lamplit</div><button class="btn" id="addBtn" style="margin-right:6px">+ add</button><button class="ic" id="libMenuBtn" aria-label="Menu"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button><input type="file" id="file" hidden accept=".z1,.z2,.z3,.z4,.z5,.z6,.z7,.z8,.zblorb,.zlb,.ulx,.gblorb,.glb,.blb,.blorb,.gam,.t3,.hex,.taf"></div>
+  <div class="bar"><div class="wm" style="flex:1;padding-left:14px">lamplit</div><button class="btn" id="addBtn" style="margin-right:6px">+ add</button><button class="ic" id="libMenuBtn" aria-label="Menu"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button><input type="file" id="file" hidden accept=".z1,.z2,.z3,.z4,.z5,.z6,.z7,.z8,.zblorb,.zlb,.ulx,.gblorb,.glb,.blb,.blorb,.gam,.t3,.hex,.taf,.zip"></div>
   <div class="scroll">
     <div id="cont"></div>
     <div class="sect"><div class="lbl" style="font-size:11px">ALL GAMES</div></div>

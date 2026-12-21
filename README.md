@@ -24,4 +24,4 @@ This starts the dev container (`.devcontainer/`) and opens Claude Code in it. Lo
 ## Notes
 
 - The ⋯ menu has a "swipe & voice" keyboard mode; the default clean keyboard hides predictions in Chrome as far as the browser allows.
-- The IFComp shelf fetches from IFDB, which sends no CORS header, so it can't load in the browser; see ROADMAP.md.
+- The "find games" list is built in: `node tools/build-shelf.mjs` rebuilds `www/games/shelf.json` from the newest IFDB database copy on the IF Archive (every three months or so; add `--check` to test every download link, about ten minutes). Games are downloaded from the IF Archive only when a player taps play.

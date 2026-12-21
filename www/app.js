@@ -1,4 +1,5 @@
 // Lamplit: a minimal interactive fiction player on top of emglken.
+import { isZip, zipEntries, unzip, storyIn } from './unzip.js';
 const $ = (id) => document.getElementById(id);
 
 /* ---------------- storage (IndexedDB) ---------------- */
@@ -167,7 +168,7 @@ class Player {
     this.seen = new Map(); this.turnNo = 0; this.history = [];
     this.pendingPrompt = false; this.lastP = null; this.winBuffer = null; this.winGrid = null;
     this.inputReq = null; this.gen = 0; this.waiting = false; this.dict = null; this.promptMode = null;
-    this.grids = {}; this.charQueue = [];
+    this.grids = {}; this.charQueue = []; this.menuKeys = {};
     this.vm = null; this.thaw = null; this.touched = false; this.autoOK = false; this.saving = null; this.lastCmd = '';
     this.bindUI();
   }
@@ -476,7 +477,8 @@ class Player {
     const rows = [];
     for (let n = 1; n < g.h; n++) rows.push(n);
     const big = g.h >= 5, charMode = this.inputReq && this.inputReq.type === 'char';
-    this.menuOn = big && charMode;
+    const topics = charMode ? this.topics([0, ...rows].map(text)) : null;
+    this.menuOn = !!topics || (big && charMode);
     menu.hidden = !this.menuOn;
     if (this.menuOn) showBar(0); else if (this.wasMenu) setTimeout(hideBar, 0);
     this.wasMenu = this.menuOn;
@@ -484,6 +486,17 @@ class Player {
     if (this.menuOn) {
       // a full-screen menu drawn by the game: show its lines as tappable rows
       const list = $('menurows'); list.textContent = '';
+      if (topics) {
+        $('menutitle').textContent = ''; strip.hidden = true;
+        const at = this.menuHl = topics.findIndex((t) => t.on);
+        topics.forEach((t, n) => {
+          const b = document.createElement('button'); b.className = 'mrow' + (t.on ? ' hl' : ''); b.textContent = t.text;
+          if (t.on) b.setAttribute('aria-current', 'true');
+          b.addEventListener('click', () => this.pickRow(n, t.text)); list.append(b);
+        });
+        if (list.children[at]) list.children[at].scrollIntoView({ block: 'nearest' });
+        return;
+      }
       const hl = rows.find((n) => (g.lines[n] || []).some((r) => r.text.trim() && (r.style !== 'normal' || r.reverse)));
       this.menuHl = hl;
       $('menutitle').textContent = '';
@@ -502,6 +515,21 @@ class Player {
     strip.textContent = extra.map((t) => t.replace(/\s+$/, '')).join('\n');
     strip.classList.toggle('tall', big);
   }
+  // Inform's classic help menu: "N = next, P = previous" in the status area, then the topics with a ">" at the chosen one,
+  // either in the status area too or in the story text. Some games leave out the key list. Returns the topics, or null if this isn't one.
+  topics(status) {
+    const legend = /\bN\s*=\s*next\b|\bP\s*=\s*prev|\bQ\s*=\s*(quit|last|resume|return|previous)|\b(RETURN|ENTER)\s*=/i, all = status.join('\n');
+    const named = /\bN\s*=\s*next\b/i.test(all) && /\bP\s*=\s*prev/i.test(all);
+    this.menuKeys = named ? { up: 'p', down: 'n', escape: 'q' } : /\bBACKSPACE\b/i.test(all) ? { escape: 'delete' } : {};
+    if (!named && status.length < 5) return null;
+    const last = [...this.story.querySelectorAll('.turn')].pop();
+    const inText = last && named ? [...last.querySelectorAll('p')].flatMap((p) => p.textContent.split('\n')) : [];
+    for (const lines of [status.slice(1).filter((l) => !legend.test(l) && !/^\s*\[.*\]\s*$/.test(l)), inText]) {
+      const out = lines.filter((l) => l.trim()).map((l) => ({ on: /^\s*>/.test(l), text: l.replace(/^\s*>?\s*/, '').trimEnd() }));
+      if (out.length > 1 && out.filter((t) => t.on).length === 1) return out;
+    }
+    return null;
+  }
   pickRow(n, t) {
     const hl = this.menuHl;
     if (hl != null) {
@@ -512,6 +540,16 @@ class Player {
     }
     const m = t.trim().match(/^\(?([0-9a-z])[).:\]-]/i);
     if (m) this.sendChar(m[1].toLowerCase());
+  }
+  // the engine itself broke down: say so instead of leaving a blank page
+  crashed() {
+    if (this.dead || this.over) return;
+    this.over = true; this.touched = false; this.thaw = null; this.inputReq = null; this.charQueue = []; this.setTimer(0); clearTimeout(this.autoT);
+    this.menuOn = false; $('menu').hidden = true; $('story').style.visibility = ''; this.endResume();
+    this.setInputMode(); $('cmd').style.visibility = 'hidden';
+    this.say('[Sorry, this game has crashed. It uses something its interpreter can\u2019t handle.]');
+    const acts = document.createElement('div'), b = document.createElement('button'); acts.className = 'endacts'; b.className = 'btn'; b.textContent = 'library';
+    b.addEventListener('click', (e) => { e.stopPropagation(); leaveGame(); }); acts.append(b); $('inner').lastElementChild.append(acts);
   }
   say(text) {
     const t = this.beginTurn(); const p = document.createElement('p'); p.textContent = text; t.append(p); this.endTurn(t);
@@ -576,6 +614,7 @@ class Player {
     const r = this.inputReq;
     if (!r || r.type !== 'char') return;
     if (!queued) this.charQueue = [];
+    if (this.menuOn) v = this.menuKeys[v] || v; // the keys the menu itself names
     if (!this.resume) { this.unsaved++; this.touched = true; this.lastCmd = ''; }
     this.inputReq = null;
     this.send({ type: 'char', window: r.id, value: v });
@@ -877,6 +916,11 @@ async function start(game, resume, note) {
   }
 }
 
+// where "continue" leads: the autosave, or a named save if that is newer
+async function resumeOf(id) {
+  const au = await get('files', '/auto/' + id).catch(() => null), sv = await newestSave(id).catch(() => null);
+  return au && (!sv || au.time >= sv.time) ? { auto: true } : sv;
+}
 async function newestSave(id) {
   const pre = '/usr/' + id + '/', ext = '.glksave';
   const fs = (await all('files')).filter((f) => f.path.startsWith(pre) && f.path.endsWith(ext)).sort((a, b) => b.time - a.time);
@@ -909,12 +953,18 @@ function backToLibrary() {
   if (player) { const p = player; clearInterval(p.timer); p.autosave().then(() => { p.dispose(); if (!$('lib').hidden) renderLibrary(); }); }
 }
 
-async function addFile(file, title) {
-  const buf = await file.arrayBuffer();
-  const b = new Uint8Array(buf);
-  const format = sniff(file.name, b);
+// a story file, or a zip with one in it. info: title, ifdb (its id there), story (which file in the zip)
+async function addFile(file, info = {}) {
+  let b = new Uint8Array(await file.arrayBuffer()), name = file.name;
+  if (isZip(b)) {
+    const e = await Promise.resolve().then(() => storyIn(zipEntries(b), info.story)).catch(() => null);
+    if (!e) { alertNote('There is no story file in that zip that this player knows.'); return null; }
+    b = await unzip(b, e); name = e.name.split('/').pop();
+  }
+  const format = sniff(name, b);
   if (!format) { alertNote('That file isn’t a story format this player knows.'); return null; }
-  const game = { id: 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), title: title || prettyTitle(file.name), file: file.name.replace(/[^\w.-]/g, '_'), format, size: b.length, added: Date.now(), lastPlayed: 0, data: buf };
+  const game = { id: 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), title: info.title || prettyTitle(name), file: name.replace(/[^\w.-]/g, '_'), format, size: b.length, added: Date.now(), lastPlayed: 0, data: b.buffer };
+  if (info.ifdb) game.ifdb = info.ifdb;
   await put('games', game);
   try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch (e) {}
   return game;
@@ -922,43 +972,185 @@ async function addFile(file, title) {
 function alertNote(t) { $('libnote').textContent = t; }
 
 
-/* ---------------- IFComp shelf: entries link to IFDB; you download the file there and add it with + add ---------------- */
-let shelf = null, shelfQ = '', shelfTop = false;
+/* ---------------- Find games: the list is built in (tools/build-shelf.mjs); a game is downloaded from the IF Archive when you tap play ---------------- */
+let shelf = null, shelfOpen = null, shelfY = 0, shelfRows = 60, download = null;
+const find = { q: '', show: 'all', best: true, lang: 'en', year: 0, pick: null }; // what the page is showing
+const FILTERS = [['all', 'all games'], ['first', 'good first games'], ['short', 'under 2 hours'], ['ifcomp', 'IFComp']];
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+const ordinal = (n) => n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+function playTime(m) {
+  if (m < 55) return 'about ' + Math.max(5, Math.round(m / 5) * 5) + ' minutes';
+  const h = Math.round(m / 30) / 2;
+  return 'about ' + (Math.floor(h) || '') + (h % 1 ? '½' : '') + (h > 1 ? ' hours' : ' hour');
+}
+// a game with a handful of votes shouldn't beat one with hundreds: start everyone off with ten average ones
+const rank = (e) => e.n ? (e.r * e.n + 32) / (e.n + 10) : 0;
+const fold = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f'\u2019]/g, '');
+const inComp = (e) => e.c[1] === 1 ? 'won IFComp ' + e.c[0] : e.c[1] ? ordinal(e.c[1]) + ' in IFComp ' + e.c[0] : 'IFComp ' + e.c[0];
+function langName(l) { try { return new Intl.DisplayNames(['en'], { type: 'language' }).of(l); } catch (e) { return l; } }
+
+// gets the story file, unpacked if it comes in a zip
+async function fetchStory(e, signal, progress) {
+  const r = await fetch(e.u, { signal }); if (!r.ok) throw new Error('status ' + r.status);
+  const total = +r.headers.get('content-length') || 0, parts = []; let got = 0;
+  for (const rd = r.body.getReader();;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; progress(total ? got / total : 0); }
+  const name = decodeURIComponent(new URL(e.u).pathname.split('/').pop());
+  return new File(parts, name);
+}
+function stopDownload() { if (download) { download.abort(); download = null; } }
+function closeShelf() { stopDownload(); libView = 'lib'; renderLibrary(); }
+
 async function renderShelf() {
-  if (!shelf) shelf = await (await fetch('games/ifcomp.json')).json();
-  const cont = $('cont'), list = $('list'); cont.textContent = ''; list.textContent = '';
+  const scroller = document.querySelector('#lib .scroll');
+  let owned = new Map();
+  try {
+    if (!shelf) { const r = await fetch('games/shelf.json'); if (!r.ok) throw new Error('status ' + r.status); shelf = await r.json(); for (const e of shelf) { e.key = fold(e.t); e.words = fold([e.t, e.a, e.y || '', e.s, e.g || ''].join(' ')); } }
+    owned = new Map((await all('games').catch(() => [])).filter((g) => g.ifdb).map((g) => [g.ifdb, g]));
+  } catch (e) { libView = 'lib'; await renderLibrary(); alertNote('The list of games couldn\u2019t be loaded. Check your connection and try again.'); return; }
+  if (libView !== 'find') return;
+  const cont = $('cont'), list = $('list'); cont.textContent = ''; list.textContent = ''; alertNote('');
   document.querySelector('#lib .sect').hidden = true;
-  const head = document.createElement('div'); head.className = 'shelfhead';
-  head.innerHTML = '<div class="acts"><button class="btn" id="shBack">\u2190 library</button><button class="btn quiet" id="shTop" style="margin-left:auto"></button></div><p class="note" style="margin:10px 0 6px">Lamplit can\u2019t download from IFDB itself. Tap a game to open its IFDB page, download the story file there (a zip is fine, unzip it first), then come back and tap <b>+ add</b> in the library.</p><input id="shQ" type="search" placeholder="search title, author, year" autocomplete="off">';
+  const head = el('div', 'shelfhead');
+  head.innerHTML = '<div class="acts"><button class="btn" id="shBack">\u2190 library</button><button class="btn" id="shPick" style="margin-left:auto">surprise me</button></div><h1>Find games</h1><p class="meta">Tap a game to read about it, then play it right here.</p>' +
+    '<input id="shQ" type="search" aria-label="Search games" placeholder="title, author, genre or year" autocomplete="off" enterkeyhint="search"><div class="chips" id="shShow" role="group" aria-label="Show"></div>' +
+    '<div class="sortrow"><span class="meta" id="shCount" role="status"></span><select id="shYear" aria-label="IFComp year"></select><select id="shSort" aria-label="Sort by"></select><select id="shLang" aria-label="Language"></select></div>';
   cont.append(head);
-  $('shBack').addEventListener('click', () => { shelf = shelf; libView = 'lib'; renderLibrary(); });
-  const top = $('shTop'); top.textContent = shelfTop ? 'top 3 only \u2713' : 'top 3 only';
-  top.addEventListener('click', () => { shelfTop = !shelfTop; renderShelf(); });
-  const q = $('shQ'); q.value = shelfQ;
-  const draw = () => {
-    list.textContent = '';
-    const words = shelfQ.toLowerCase().split(/\s+/).filter(Boolean);
-    const rows = shelf.filter((e) => (!shelfTop || e.p <= 3) && words.every((w) => (e.t + ' ' + e.a + ' ' + e.y + ' ' + e.s).toLowerCase().includes(w)))
-      .sort((a, b) => b.y - a.y || a.p - b.p).slice(0, 150);
-    let yr = 0;
-    for (const e of rows) {
-      if (e.y !== yr) { yr = e.y; const h = document.createElement('div'); h.className = 'lbl yr'; h.textContent = 'IFCOMP ' + yr; list.append(h); }
-      const b = document.createElement('a'); b.className = 'srow';
-      b.href = 'https://ifdb.org/viewgame?id=' + e.id; b.target = '_blank'; b.rel = 'noopener';
-      b.innerHTML = '<span class="t"></span><span class="meta"></span>';
-      b.querySelector('.t').textContent = (e.p <= 3 ? ['\u2460', '\u2461', '\u2462'][e.p - 1] + ' ' : '') + e.t;
-      b.querySelector('.meta').textContent = e.a + ' \u00b7 ' + e.s + ' \u00b7 #' + e.p + ' \u00b7 opens IFDB \u2197';
-      list.append(b);
-    }
-    if (!rows.length) { const n = document.createElement('p'); n.className = 'note'; n.textContent = 'Nothing matches.'; list.append(n); }
+  $('shBack').addEventListener('click', closeShelf);
+  const q = $('shQ'); q.value = find.q;
+  for (const [id, label] of FILTERS) { const b = el('button', 'chip', label); b.dataset.id = id; $('shShow').append(b); }
+  const options = (sel, list) => { sel.textContent = ''; for (const [v, label] of list) { const o = el('option', '', label); o.value = v; sel.append(o); } };
+  options($('shYear'), [[0, 'all years'], ...[...new Set(shelf.filter((e) => e.c).map((e) => e.c[0]))].sort((a, b) => b - a).map((y) => [y, y])]);
+  options($('shLang'), [['en', 'English'], ['', 'any language'], ...[...new Set(shelf.map((e) => e.l).filter(Boolean))].map((l) => [l, langName(l)]).sort((a, b) => a[1].localeCompare(b[1]))]);
+  let close = null; // folds up the open row
+
+  const row = (e) => {
+    const box = el('div', 'srow'), top = el('button'), left = el('span'), more = el('div', 'more');
+    left.append(el('span', 't', e.t), el('span', 'meta', [find.show === 'ifcomp' && !find.best && e.c && e.c[1] ? ordinal(e.c[1]) : '', e.a, e.y, owned.has(e.id) ? 'in your library' : !e.u && 'get it elsewhere'].filter(Boolean).join(' \u00b7 ')));
+    top.append(left); if (e.r) { const m = el('span', 'meta', e.r.toFixed(1) + ' / 5'); m.setAttribute('aria-label', 'rated ' + e.r.toFixed(1) + ' out of 5'); top.append(m); }
+    box.append(top); top.setAttribute('aria-expanded', 'false');
+    const link = (text, cls) => { const a = el('a', 'btn ' + cls, text); a.href = 'https://ifdb.org/viewgame?id=' + e.id; a.target = '_blank'; a.rel = 'noopener'; return a; };
+    const offer = (problem) => {
+      more.textContent = '';
+      if (e.d) more.append(el('p', 'blurb', e.d));
+      more.append(el('div', 'meta', [e.c && inComp(e), e.n && e.n + (e.n === 1 ? ' rating' : ' ratings'), e.m && playTime(e.m), e.g, e.l && langName(e.l), e.x && 'sexual content'].filter(Boolean).join(' \u00b7 ')));
+      if (problem) { const p = el('p', 'note', problem); p.setAttribute('role', 'alert'); more.append(p); }
+      const acts = el('div', 'acts'), mine = owned.get(e.id);
+      if (mine || e.u) {
+        const b = el('button', 'btn pri', mine && mine.lastPlayed ? 'continue' : problem ? 'try again' : 'play');
+        b.addEventListener('click', async () => { if (mine) { shelfY = scroller.scrollTop; start(mine, await resumeOf(mine.id)); } else load(); });
+        acts.append(b, link('reviews on IFDB \u2197', 'quiet'));
+      } else {
+        more.append(el('p', 'note', 'lamplit can\u2019t fetch this one for you. Its IFDB page says where to get it; once you have the file, add it in the library.'));
+        acts.append(link('get it via IFDB \u2197', ''));
+      }
+      more.append(acts);
+    };
+    const load = async () => {
+      stopDownload();
+      const mine = download = new AbortController();
+      const acts = more.querySelector('.acts'), bar = el('div', 'fetch'), fill = el('i'), line = el('div', 'acts'), stop = el('button', 'btn quiet', 'cancel');
+      more.querySelectorAll('.note').forEach((n) => n.remove());
+      const say = el('span', 'meta', 'fetching from the IF Archive \u2026'); say.setAttribute('role', 'status');
+      bar.append(fill); line.append(say, stop); acts.replaceWith(bar, line);
+      stop.style.marginLeft = 'auto'; stop.addEventListener('click', () => { stopDownload(); offer(); });
+      try {
+        const file = await fetchStory(e, mine.signal, (f) => { fill.style.width = f * 100 + '%'; });
+        if (mine.signal.aborted) return;
+        const game = await addFile(file, { title: e.t, ifdb: e.id, story: e.f });
+        if (mine.signal.aborted) { if (game) await del('games', game.id); return; }
+        download = null;
+        if (!game) { offer('This download holds no story file that lamplit can play.'); return; }
+        shelfY = scroller.scrollTop; start(game);
+      } catch (err) {
+        if (mine.signal.aborted) return;
+        download = null; offer(navigator.onLine ? 'The download didn\u2019t work. The IF Archive may be busy, or the file may have moved.' : 'You seem to be offline.');
+      }
+    };
+    const unfold = () => {
+      if (close) close();
+      offer(); box.append(more); box.classList.add('open'); top.setAttribute('aria-expanded', 'true'); shelfOpen = e.id;
+      close = () => { stopDownload(); more.remove(); box.classList.remove('open'); top.setAttribute('aria-expanded', 'false'); shelfOpen = null; close = null; };
+    };
+    top.addEventListener('click', () => {
+      const y = top.getBoundingClientRect().top;
+      if (box.classList.contains('open')) close(); else unfold();
+      scroller.scrollTop += top.getBoundingClientRect().top - y; // stay put when a row above folds up
+    });
+    if (shelfOpen === e.id) unfold();
+    return box;
   };
-  q.addEventListener('input', () => { shelfQ = q.value; draw(); });
-  draw();
+  const matches = () => {
+    const words = fold(find.q).split(/\s+/).filter(Boolean), whole = words.join(' '), comp = find.show === 'ifcomp';
+    const list = shelf.filter((e) => (!find.lang || (e.l || 'en') === find.lang) && words.every((w) => e.words.includes(w)) &&
+      (find.show === 'all' || (find.show === 'first' && e.b) || (find.show === 'short' && e.m && e.m < 120) || (comp && e.c && (!find.year || e.c[0] === find.year))));
+    const order = find.best ? (a, b) => rank(b) - rank(a) : comp ? (a, b) => b.c[0] - a.c[0] || (a.c[1] || 999) - (b.c[1] || 999) : (a, b) => b.y - a.y || rank(b) - rank(a);
+    // when searching, games whose title fits come before those where only the author or genre does
+    const fit = (e) => !whole ? 0 : e.key === whole ? 3 : e.key.startsWith(whole) ? 2 : e.key.includes(whole) ? 1 : 0;
+    return list.sort((a, b) => fit(b) - fit(a) || order(a, b));
+  };
+  const draw = () => {
+    stopDownload(); list.textContent = ''; close = null;
+    const comp = find.show === 'ifcomp', picked = find.pick && shelf.find((e) => e.id === find.pick);
+    for (const b of $('shShow').children) b.setAttribute('aria-pressed', !picked && b.dataset.id === find.show);
+    options($('shSort'), [['best', 'best rated'], ['new', comp ? 'by placing' : 'newest']]);
+    $('shSort').value = find.best ? 'best' : 'new'; $('shLang').value = find.lang; $('shYear').value = find.year;
+    $('shYear').parentNode.classList.toggle('three', comp && !picked);
+    $('shYear').hidden = !comp || !!picked; $('shSort').hidden = $('shLang').hidden = !!picked;
+    if (picked) {
+      $('shCount').textContent = 'How about this one?';
+      shelfOpen = picked.id; list.append(row(picked));
+      const acts = el('div', 'acts'), again = el('button', 'btn', 'another one'), back = el('button', 'btn quiet', 'back to the list');
+      again.addEventListener('click', () => { surprise(); $('shAgain').focus({ preventScroll: true }); }); again.id = 'shAgain'; back.addEventListener('click', () => { find.pick = null; fresh(); });
+      acts.append(again, back); list.append(acts);
+    } else {
+      const rows = matches(), end = el('div'); let shown = 0, yr = 0;
+      $('shCount').textContent = rows.length.toLocaleString('en') + (rows.length === 1 ? ' game' : ' games');
+      const hint = { first: 'Marked as good for beginners by players on IFDB.', short: 'Only games whose length players have noted.', ifcomp: 'IFComp is a yearly contest for short text games, since 1995. The public votes for the winner. Missing places are mostly browser games, which lamplit can\u2019t run.' }[find.show];
+      if (hint) list.append(el('p', 'note hint', hint));
+      list.append(end);
+      const more = () => {
+        end.textContent = '';
+        for (const e of rows.slice(shown, shelfRows)) {
+          if (comp && !find.best && !find.q && e.c[0] !== yr) { yr = e.c[0]; end.before(el('div', 'lbl yr', 'IFCOMP ' + yr)); }
+          end.before(row(e));
+        }
+        shown = Math.min(rows.length, shelfRows);
+        if (rows.length > shown) { const b = el('button', 'btn', 'show more'); b.style.marginTop = '12px'; b.addEventListener('click', () => { shelfRows += 60; more(); }); end.append(b); }
+      };
+      more();
+      if (!rows.length) {
+        end.append(el('p', 'empty', 'Nothing found' + (find.q ? ' for \u201c' + find.q + '\u201d' : '') + '.'));
+        if (find.show !== 'all' || find.lang) { const b = el('button', 'btn', 'search all games in any language'); b.addEventListener('click', () => { find.show = 'all'; find.lang = ''; find.best = true; fresh(); }); end.append(b); }
+        else end.append(el('p', 'note', 'Browser games, such as those made with Twine, aren\u2019t listed because lamplit can\u2019t run them.'));
+      }
+    }
+    const by = el('p', 'note');
+    by.innerHTML = 'Listings, blurbs, ratings and play times from <a href="https://ifdb.org" target="_blank" rel="noopener">IFDB</a> and its players, <a href="https://creativecommons.org/licenses/by/3.0/us/" target="_blank" rel="noopener">CC BY 3.0 US</a>, some shortened. Games come straight from the <a href="https://ifarchive.org" target="_blank" rel="noopener">IF Archive</a> and belong to their authors.';
+    list.append(by);
+  };
+  const fresh = () => { shelfRows = 60; shelfOpen = null; draw(); };
+  // a well-liked game you don't have yet, from what the filters show
+  const surprise = () => {
+    const good = (l) => l.filter((e) => e.u && !e.x && e.n >= 10 && e.r >= 3.5 && !owned.has(e.id) && e.id !== find.pick);
+    let from = good(matches()); if (!from.length) from = good(shelf.filter((e) => !e.l));
+    find.pick = from[Math.floor(Math.random() * from.length)].id; draw(); scroller.scrollTop = 0;
+  };
+  q.addEventListener('input', () => { find.q = q.value; find.pick = null; fresh(); });
+  $('shPick').addEventListener('click', surprise);
+  $('shShow').addEventListener('click', (ev) => {
+    const id = ev.target.dataset.id; if (!id) return;
+    if (id !== find.show) find.best = id !== 'ifcomp'; // a contest is best read by placing
+    find.show = id; find.pick = null; fresh();
+  });
+  $('shSort').addEventListener('change', (ev) => { find.best = ev.target.value === 'best'; fresh(); });
+  $('shLang').addEventListener('change', (ev) => { find.lang = ev.target.value; fresh(); });
+  $('shYear').addEventListener('change', (ev) => { find.year = +ev.target.value; fresh(); });
+  draw(); scroller.scrollTop = shelfY;
 }
 let libView = 'lib';
 
 async function renderLibrary() {
-  if (libView === 'ifcomp') return renderShelf();
+  if (libView === 'find') return renderShelf();
   document.querySelector('#lib .sect').hidden = false;
   let games = [];
   try { games = await all('games'); } catch (e) { alertNote(e && e.message === 'blocked' ? 'Lamplit is open in another tab. Close it and reload this page.' : 'Storage isn’t available in this browser view, so games can’t be kept.'); }
@@ -1011,7 +1203,7 @@ async function renderLibrary() {
   }
   if (!games.length) {
     const e = document.createElement('div'); e.className = 'empty';
-    e.innerHTML = 'No games yet. Tap <b>+ add</b> to pick a story file from your phone, or browse the IFComp list below to find one to download.';
+    e.innerHTML = 'No games yet. Tap <b>find games</b> to pick from about 3,000 and play right away, or tap <b>+ add</b> to pick a story file from your device.';
     list.append(e);
   }
   for (const g of games) {
@@ -1029,8 +1221,8 @@ async function renderLibrary() {
     rm.style.marginLeft = 'auto'; acts.append(rm);
     row.append(open, acts); list.append(row);
   }
-  const sh = document.createElement('button'); sh.className = 'btn'; sh.style.marginTop = '18px'; sh.textContent = 'find IFComp games \u2192';
-  sh.addEventListener('click', () => { libView = 'ifcomp'; renderShelf(); }); list.append(sh);
+  const sh = document.createElement('button'); sh.className = 'btn'; sh.style.marginTop = '18px'; sh.textContent = 'find games \u2192';
+  sh.addEventListener('click', () => { libView = 'find'; shelfY = 0; renderShelf(); }); list.append(sh);
 }
 const kb = (n) => n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.round(n / 1024) + ' KB';
 function ago(t) {
@@ -1097,7 +1289,8 @@ function openHelp() {
     '<h3>Your place is kept</h3>' +
     '<p>Lamplit remembers where you are after every command: <b>continue</b> in the library brings you back to that spot. Use <b>save</b> for places you may want to return to later, and <b>restore</b> to go there.</p>' +
     '<h3>Adding games</h3>' +
-    '<p>Download a story file (.z5, .zblorb, .ulx, .gblorb, .t3, .gam \u2026) from <b>ifdb.org</b> or the IF Archive, then tap <b>+ add</b> in the library.</p>';
+    '<p><b>find games</b> in the library lists about 3,000 of them, with a filter for good first games. Tapping play downloads that game from the IF Archive to your device; after that it works offline.</p>' +
+    '<p>You can also add your own story file (.z5, .zblorb, .ulx, .gblorb, .t3, .gam, or a .zip with one inside) with <b>+ add</b>.</p>';
   const ok = document.createElement('button'); ok.className = 'it'; ok.textContent = 'Close'; ok.addEventListener('click', closeMenu);
   pan.append(d, ok); openSheet();
 }
@@ -1214,3 +1407,7 @@ setTimeout(() => { const b = $('boot'); if (b) b.remove(); }, 2500);
 renderLibrary().finally(() => { const b = $('boot'); if (b) b.remove(); });
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+
+for (const type of ['error', 'unhandledrejection']) {
+  window.addEventListener(type, (e) => { const x = e.reason || e.error; if (player && x instanceof WebAssembly.RuntimeError) player.crashed(); });
+}

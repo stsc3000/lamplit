@@ -24,7 +24,7 @@ A minimal, beautiful interactive fiction player for Android (a PWA).
 - Logo: symmetric prompt chevron + amber block cursor in a lamp glow (dark); web icons + manifest; Android launcher icons (adaptive), dark splash. Name stays **Lamplit** (wordmark set in Newsreader)
 - Library: buttons for add / continue / new game / play / remove; storage note removed
 - In-game menu: keyboard options removed (always the clean keyboard, height measured automatically)
-- IFComp shelf (prototype): 773 playable-format entries from the IFComp finder, search + top 3 filter; tap → IFDB viewgame JSON → story file (zip unpacked with fflate) → library. **Blocked in Chrome** (IFDB sends no CORS header); Android app uses CapacitorHttp — untested. Fallback idea: bake download URLs into games/ifcomp.json
+- Find games: about 3,000 games with blurb, rating and length; search, filters (good first games, under 2 hours, IFComp by year), language, and "surprise me". Play downloads the game from the IF Archive (which allows it, unlike IFDB) and starts it. The list is built by `tools/build-shelf.mjs`; zips are unpacked in the browser (`www/unzip.js`), also with + add
 - Capacitor Android wrapper (since dropped in favour of the PWA): visible-password + no-suggestions input, no Chrome autofill bar, page resizes for the keyboard, GitHub Actions APK build
 
 ## MVP — must have
@@ -50,7 +50,6 @@ A minimal, beautiful interactive fiction player for Android (a PWA).
 - Map (manual, assisted: suggested next room, free placement, irregular links, up/down area tags, walk here)
 - Notes per room and per game
 - Pictures and sound inside games
-- Download games from IFDB / IF Archive (needs a small proxy)
 - "Open with" for story files (native wrapper)
 - Slot-aware suggestions from game grammar tables (Inform), inventory tracking
 - Extra themes and the slow animation mode for development
