@@ -14,7 +14,13 @@ self.addEventListener('fetch', (e) => {
     const hit = await c.match(key);
     if (heavy && hit) return hit;
     try {
-      const res = await fetch(req);
+      // always ask the server whether there is something newer: the host lets browsers reuse files for a while (GitHub Pages:
+      // 10 minutes), which would show the old version, or a mix of both, right after an update
+      let res = await (heavy ? fetch(req) : fetch(req.url, { cache: 'no-cache' }));
+      if (!heavy && res.ok) { // the same for the copy an open tab keeps in memory
+        const headers = new Headers(res.headers); headers.set('cache-control', 'no-cache');
+        res = new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+      }
       if (res.ok) c.put(key, res.clone());
       return res;
     } catch (err) {
