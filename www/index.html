@@ -156,6 +156,16 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(-
 #story em{font-style:italic}#story strong{font-weight:600}
 #story .div{text-align:center;font-size:14px;letter-spacing:.6em;padding-left:.6em;color:var(--faint);margin:6px 0 16px;font-family:var(--ui)}
 ::highlight(tap){background-color:var(--halo)}
+/* holding a word opens its commands, so touch doesn't select text */
+@media (hover:none),(pointer:coarse){#story{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}}
+#verbs{position:fixed;z-index:4;display:flex;flex-direction:column;min-width:170px;max-width:calc(100vw - 16px);padding:4px 0;background:var(--bg);border:1px solid var(--rule);border-radius:12px;box-shadow:0 6px 24px rgba(0,0,0,.22);animation:fade .1s both}
+#verbs.up{flex-direction:column-reverse}
+#verbs[hidden],#tip[hidden]{display:none}
+#verbs button{min-height:46px;border:0;background:none;padding:0 18px;font:16px var(--ui);color:var(--ink);text-align:left;cursor:pointer;-webkit-user-select:none;user-select:none}
+#verbs button.quiet{color:var(--mu);font-size:14px}
+#verbs button.on,#verbs button:active{background:var(--halo);color:var(--ac)}
+@media (hover:hover){#verbs button:hover{background:var(--halo);color:var(--ac)}}
+#tip{position:absolute;left:24px;right:24px;bottom:100px;z-index:3;padding:10px 14px;background:var(--bg);border:1px solid var(--rule);border-radius:12px;font:14px/1.45 var(--ui);color:var(--ink);pointer-events:none;animation:fade .2s both}
 #story .endacts{padding-bottom:8px;display:flex;flex-wrap:wrap;gap:0 24px;text-shadow:none}
 /* the fixed desktop bar needs only a slight fade below it */
 @media (hover:hover) and (pointer:fine){#story{-webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 16px);mask-image:linear-gradient(to bottom,transparent 0,#000 16px)}}
@@ -203,6 +213,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(-
   <div id="story" aria-live="polite"><div id="slide"><div id="inner"></div></div></div>
   <div id="prog" aria-hidden="true"><i></i></div>
   <div id="menu" hidden><div id="menutitle"></div><div id="menurows"></div></div>
+  <div id="verbs" role="menu" hidden></div><div id="tip" role="status" hidden></div>
   <div id="sugg"></div>
   <form id="cmd" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other">
     <span class="p" aria-hidden="true">&gt;</span><span class="tag" id="tag" hidden></span>

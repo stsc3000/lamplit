@@ -159,14 +159,33 @@ const PREPS1 = { look: ['at', 'under', 'in', 'behind', 'through'], talk: ['to', 
 const ALLPREPS = new Set(Object.values(PREPS).flat().concat(Object.values(PREPS1).flat()));
 const ABBREV = new Set(['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw', 'u', 'd', 'x', 'i', 'l', 'z', 'g', 'q']);
 
+// hold a word: what to offer for it. "fixed": things nobody can pick up
+const ACTIONS = {
+  en: { look: 'examine', take: 'take', dirs: ['north', 'south', 'east', 'west', 'northeast', 'northwest', 'southeast', 'southwest', 'north-east', 'north-west', 'south-east', 'south-west', 'up', 'down', 'upstairs', 'downstairs'],
+    fixed: /^(doors?|doorway|gates?|windows?|walls?|floor|ceiling|roof|sky|sun|moon|stars?|ground|room|bedroom|bathroom|kitchen|hall|hallway|house|building|street|road|path|trees?|forest|river|lake|sea|stairs|staircase|ladder|bed|desk|cupboard|wardrobe|dresser|fireplace|man|woman|boy|girl|guard|king|queen|shopkeeper|bartender|captain|doctor|wizard|troll)$/,
+    fits: [[/^(doors?|gates?|windows?|box|boxes|mailbox|chest|trunk|case|suitcase|briefcase|bags?|drawers?|cupboard|cabinet|wardrobe|dresser|safe|envelope|jar|crate|wallet|purse|package|parcel|fridge|refrigerator|locker)$/, 'open'],
+      [/^(books?|notebook|letters?|notes?|signs?|papers?|newspaper|magazine|leaflet|scrolls?|maps?|poster|diary|journal|plaque|label|inscription|card|envelope|pamphlet|page)$/, 'read'],
+      [/^(lamps?|lantern|candles?|torch|match|matches|fire|fireplace)$/, 'light'],
+      [/^(cloak|coat|hat|cap|gloves?|boots?|shoes|shirt|jacket|robe|ring|mask|dress|trousers|pants|clothes|clothing|helmet|amulet|necklace|glasses)$/, 'wear'],
+      [/^(food|bread|apple|cake|sandwich|cheese|meat|pie|fruit|cookie|biscuit|mushroom|egg)$/, 'eat'],
+      [/^(water|wine|beer|coffee|tea|potion|milk|juice)$/, 'drink'],
+      [/^(button|lever|switch)$/, 'push'], [/^(lever|rope|chain|cord|handle)$/, 'pull'], [/^(dial|knob|crank|wheel)$/, 'turn'], [/^(trees?|ladder|stairs|staircase)$/, 'climb'],
+      [/^(man|woman|boy|girl|guard|king|queen|shopkeeper|bartender|captain|doctor|wizard|troll)$/, 'talk to'], [/^(telephone|phone)$/, 'answer']] },
+  de: { look: 'untersuche', take: 'nimm', dirs: ['norden', 'süden', 'osten', 'westen', 'nordosten', 'nordwesten', 'südosten', 'südwesten'],
+    fixed: /^(türe?n?|tor|fenster|wand|wände|boden|decke|himmel|mond|sonne|baum|bäume|haus|straße|weg|treppe|bett|schrank|mann|frau)$/,
+    fits: [[/^(türe?|tor|fenster|kiste|truhe|schachtel|koffer|tasche|schublade|schrank|briefkasten|umschlag)$/, 'öffne'], [/^(buch|brief|zettel|schild|zeitung|karte|notiz|tagebuch)$/, 'lies']] },
+};
+
 const allIn = (rs, style) => rs.every((r) => r.style === style || !r.text.trim());
+
+const HOLD_MS = 400; // how long to hold a word before its commands appear
 
 /* ---------------- the player (GlkOte implementation + UI) ---------------- */
 class Player {
   constructor() {
     this.story = $('inner'); this.box = $('story'); this.input = $('in'); this.mir = $('mir');
     this.unsaved = 0; // roughly how much play a save would keep: 5 per command, 1 per key press
-    this.seen = new Map(); this.turnNo = 0; this.history = [];
+    this.seen = new Map(); this.turnNo = 0; this.history = []; this.taps = 0;
     this.pendingPrompt = false; this.lastP = null; this.winBuffer = null; this.winGrid = null;
     this.inputReq = null; this.gen = 0; this.waiting = false; this.dict = null; this.promptMode = null;
     this.grids = {}; this.charQueue = []; this.menuKeys = {};
@@ -185,7 +204,7 @@ class Player {
       buffermarginx: 0, buffermarginy: 0, graphicsmarginx: 0, graphicsmarginy: 0, gridmarginx: 0, gridmarginy: 0, inspacingx: 0, inspacingy: 0, outspacingx: 0, outspacingy: 0 };
   }
   dispose() {
-    this.dead = true; if (this.ac) this.ac.abort(); if (this.ro) this.ro.disconnect();
+    this.closeVerbs(); this.dead = true; if (this.ac) this.ac.abort(); if (this.ro) this.ro.disconnect();
     this.setTimer(0); clearTimeout(this.autoT);
   }
   setTimer(ms) {
@@ -745,19 +764,80 @@ class Player {
   tapWord(e) {
     if (!DESKTOP.matches && e.clientY - this.box.getBoundingClientRect().top < 56) { showBar(3000); return; }
     if (window.getSelection && String(window.getSelection())) return;
-    const r = document.caretRangeFromPoint ? document.caretRangeFromPoint(e.clientX, e.clientY) : null;
-    if (!r || r.startContainer.nodeType !== 3) return;
+    const at = this.wordAt(e.clientX, e.clientY);
+    if (!at) return;
+    this.mark(at.range, 450); this.insertWord(at.word);
+    if (!DESKTOP.matches && !prefs.holdTip && this.inputReq && this.inputReq.type === 'line' && ++this.taps === 3) {
+      prefs.holdTip = 1; savePrefs();
+      const tip = $('tip'); tip.textContent = tr('Tip: hold a word to see what you can do with it.'); tip.hidden = false; setTimeout(() => { tip.hidden = true; }, 6000);
+    }
+  }
+  wordAt(x, y) {
+    const r = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
+    if (!r || r.startContainer.nodeType !== 3 || !this.box.contains(r.startContainer)) return null;
     const t = r.startContainer.data; let a = r.startOffset, b = a;
     const isW = (c) => /[\p{L}'’-]/u.test(c);
     while (a > 0 && isW(t[a - 1])) a--;
     while (b < t.length && isW(t[b])) b++;
     const word = t.slice(a, b).replace(/[’']s$/, '').replace(/^[’'-]+|[’'-]+$/g, '').toLowerCase();
-    if (!word) return;
-    if (window.CSS && CSS.highlights && window.Highlight) {
-      const hr = document.createRange(); hr.setStart(r.startContainer, a); hr.setEnd(r.startContainer, b);
-      CSS.highlights.set('tap', new Highlight(hr)); clearTimeout(this._ht); this._ht = setTimeout(() => CSS.highlights.delete('tap'), 450);
-    }
-    this.insertWord(word);
+    if (!word) return null;
+    const range = document.createRange(); range.setStart(r.startContainer, a); range.setEnd(r.startContainer, b);
+    return { word, range };
+  }
+  mark(range, ms) {
+    if (!(window.CSS && CSS.highlights && window.Highlight)) return;
+    clearTimeout(this._ht); CSS.highlights.set('tap', new Highlight(range));
+    if (ms) this._ht = setTimeout(() => CSS.highlights.delete('tap'), ms);
+  }
+  /* hold a word (right-click with a mouse): whole commands for it, sent with one tap */
+  commandsFor(word) {
+    const r = this.inputReq, L = (this.box.lang || 'en').slice(0, 2), set = ACTIONS[L];
+    if (!r || r.type !== 'line' || this.promptMode || !set || STOP.has(word) && !set.dirs.includes(word)) return [];
+    const knows = (w) => L !== 'en' || !this.dict || this.dict.words.has(w.slice(0, this.dict.len));
+    if (!knows(word)) return [];
+    if (set.dirs.includes(word)) return [word];
+    const extra = set.fits.filter(([re]) => re.test(word)).map(([, verb]) => verb);
+    return [set.look, ...(set.fixed.test(word) ? [] : [set.take]), ...extra].filter((v) => knows(v.split(' ')[0])).slice(0, 4).map((v) => v + ' ' + word);
+  }
+  openVerbs(x, y, touch) {
+    const at = this.wordAt(x, y); if (!at || this.menuOn) return false;
+    const near = [...at.range.getClientRects()].some((q) => x > q.left - 12 && x < q.right + 12 && y > q.top - 8 && y < q.bottom + 8);
+    const list = near ? this.commandsFor(at.word) : [];
+    if (!near || (!list.length && !touch)) return false;
+    const box = $('verbs'); box.textContent = '';
+    const add = (label, fn, cls) => {
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = label; if (cls) b.className = cls;
+      b.setAttribute('role', 'menuitem'); b.act = fn;
+      for (const ev of ['pointerdown', 'mousedown']) b.addEventListener(ev, (e) => e.preventDefault()); // the keyboard stays as it is
+      b.addEventListener('click', () => fn(b)); box.append(b);
+    };
+    for (const c of list) add(c, () => { this.closeVerbs(); this.sendAside(c); });
+    // text can't be selected by touch, because holding opens this menu
+    if (touch) add(tr('copy paragraph'), async (b) => {
+      const p = at.range.startContainer.parentElement.closest('p,pre') || at.range.startContainer.parentElement;
+      try { await navigator.clipboard.writeText(p.innerText.trim()); b.textContent = tr('copied'); } catch (e) { b.textContent = tr('copying didn’t work'); }
+      setTimeout(() => { if (b.isConnected) this.closeVerbs(); }, 900);
+    }, 'quiet');
+    // above the word if it fits there, with the first command next to the finger
+    box.hidden = false; box.classList.remove('up');
+    const q = at.range.getBoundingClientRect(), h = box.offsetHeight, wd = box.offsetWidth, end = this.box.getBoundingClientRect().bottom + 60;
+    const up = q.top - h - 10 >= 4 || q.top > end - q.bottom;
+    box.classList.toggle('up', up);
+    box.style.top = Math.max(4, up ? q.top - h - 10 : Math.min(q.bottom + 10, end - h)) + 'px';
+    box.style.left = Math.max(8, Math.min(innerWidth - wd - 8, x - wd / 2)) + 'px';
+    this.mark(at.range); return true;
+  }
+  closeVerbs() {
+    if ($('verbs').hidden) return;
+    $('verbs').hidden = true; if (window.CSS && CSS.highlights) CSS.highlights.delete('tap');
+  }
+  // send a command and keep whatever was being typed
+  sendAside(text) {
+    if (!this.inputReq || this.inputReq.type !== 'line' || this.promptMode) return;
+    const draft = this.input.value;
+    this.input.value = text; this.submit();
+    if (draft) { this.input.value = draft; this.paint(); }
+    if (DESKTOP.matches) this.input.focus({ preventScroll: true });
   }
   setKeyboard(mode) {
     prefs.keyboard = mode; savePrefs();
@@ -827,7 +907,41 @@ class Player {
         this.input.value = p === n ? '' : this.history[p]; this.paint();
       } else if (e.key === 'Escape' && this.promptMode) { this.input.value = ''; this.submit(); }
     });
-    on(this.box, 'click', (e) => this.tapWord(e));
+    // a tap adds the word to the command; holding it opens the commands for it. Without lifting, slide to one and let go to send it
+    let hold = null, eat = 0;
+    const drop = () => { if (hold) clearTimeout(hold.timer); hold = null; };
+    on(this.box, 'click', (e) => { if (e.timeStamp < eat) { eat = 0; return; } this.tapWord(e); });
+    on(document, 'pointerdown', (e) => {
+      if ($('verbs').hidden || $('verbs').contains(e.target)) return;
+      this.closeVerbs(); eat = e.timeStamp + 700; // this tap only closes the menu
+    }, { capture: true });
+    on(this.box, 'touchstart', (e) => {
+      drop(); if (e.touches.length > 1 || e.target.closest('button') || e.timeStamp < eat) return;
+      const t = e.touches[0], h = hold = { x: t.clientX, y: t.clientY, open: false, item: null, was: false };
+      h.timer = setTimeout(() => { if (hold === h) h.open = this.openVerbs(h.x, h.y, true); }, HOLD_MS);
+    }, { passive: true });
+    on(this.box, 'touchmove', (e) => {
+      if (!hold) return;
+      const t = e.touches[0];
+      if (!hold.open) { if (Math.hypot(t.clientX - hold.x, t.clientY - hold.y) > 10) drop(); return; }
+      if (e.cancelable) e.preventDefault();
+      const el = document.elementFromPoint(t.clientX, t.clientY), item = el && el.closest('#verbs button');
+      if (hold.item !== item) { if (hold.item) hold.item.classList.remove('on'); if (item) { item.classList.add('on'); hold.was = true; } hold.item = item; }
+    }, { passive: false });
+    on(this.box, 'touchend', (e) => {
+      const h = hold; drop(); if (!h || !h.open) return;
+      if (e.cancelable) e.preventDefault(); // no click, and the keyboard stays as it is
+      if (h.item) h.item.act(h.item); else if (h.was) this.closeVerbs(); // slid off again: never mind
+    }, { passive: false });
+    on(this.box, 'touchcancel', drop);
+    on(this.box, 'contextmenu', (e) => {
+      if (e.pointerType === 'touch' || !DESKTOP.matches) { e.preventDefault(); return; }
+      if (e.shiftKey || String(window.getSelection())) return; // the browser's own menu
+      if (this.openVerbs(e.clientX, e.clientY, false)) e.preventDefault();
+    });
+    on(this.box, 'scroll', () => { if (hold && !hold.open) drop(); if (!(hold && hold.open)) this.closeVerbs(); }, { passive: true });
+    on(window, 'resize', () => this.closeVerbs());
+    on(document, 'keydown', (e) => { if ($('verbs').hidden) return; this.closeVerbs(); if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); } }, { capture: true });
     // vertical swipes on the suggestion bar and the input line scroll the story
     let ty = 0, tx = 0, last = 0, lastT = 0, vel = 0, dragging = false, raf = 0;
     const glide = () => {
@@ -1373,6 +1487,7 @@ function openHelp() {
     '<p><b>‹</b> returns to the library, <b>⋯</b> opens this menu. With a mouse the bar always shows. On a touch screen it hides while you read: <b>scroll up</b> or <b>tap the top edge</b> of the story to bring it back. When the story is short enough that it can’t scroll, the bar simply stays.</p>' +
     '<h3>Commands</h3>' +
     '<p><b>Tap a word</b> in the story to add it to your command. The row above the keyboard suggests words the game knows; tap one to complete it.</p>' +
+    '<p><b>Hold a word</b> to see what you can do with it, such as <code>examine lamp</code>. Tap one to send it, or slide to it and let go. With a mouse, right-click the word.</p>' +
     '<h3>Your place is kept</h3>' +
     '<p>Lamplit remembers where you are after every command: <b>continue</b> in the library brings you back to that spot. Use <b>save</b> for places you may want to return to later, and <b>restore</b> to go there.</p>' +
     '<h3>Adding games</h3>' +

@@ -41,6 +41,7 @@ export default {
   '1 rating': '1 Bewertung', '{0} ratings': '{0} Bewertungen', 'sexual content': 'sexuelle Inhalte',
   'about {0} minutes': 'etwa {0} Minuten', 'about {0} hour': 'etwa {0} Stunde', 'about {0} hours': 'etwa {0} Stunden',
   'reviews on IFDB ↗': 'mehr auf IFDB ↗', 'get it via IFDB ↗': 'über IFDB holen ↗', 'share': 'teilen', 'link copied': 'Link kopiert', 'Copy this link:': 'Diesen Link kopieren:', 'The link leads to a game that isn’t in the list.': 'Der Link führt zu einem Spiel, das nicht in der Liste ist.',
+  'Tip: hold a word to see what you can do with it.': 'Tipp: Halte ein Wort gedrückt, um zu sehen, was du damit tun kannst.', 'copy paragraph': 'Absatz kopieren', 'copied': 'kopiert', 'copying didn’t work': 'Kopieren hat nicht geklappt',
   'try again': 'nochmal versuchen', 'cancel': 'abbrechen',
   'lamplit can’t fetch this one for you. Its IFDB page says where to get it; once you have the file, add it in the library.': 'Dieses Spiel kann lamplit nicht für dich laden. Auf der IFDB-Seite steht, wo du es bekommst. Füge die Datei dann in der Bibliothek hinzu.',
   'fetching from the IF Archive …': 'wird vom IF Archive geladen …',
@@ -80,6 +81,7 @@ export default {
     '<p><b>‹</b> führt zurück zur Bibliothek, <b>⋯</b> öffnet dieses Menü. Mit einer Maus ist die Leiste immer da. Auf einem Touchscreen verschwindet sie beim Lesen: <b>Scrolle nach oben</b> oder <b>tippe auf den oberen Rand</b> der Geschichte, um sie zurückzuholen. Ist die Geschichte so kurz, dass es nichts zu scrollen gibt, bleibt die Leiste einfach stehen.</p>' +
     '<h3>Befehle</h3>' +
     '<p><b>Tippe auf ein Wort</b> in der Geschichte, um es in deinen Befehl zu übernehmen. Die Zeile über der Tastatur schlägt Wörter vor, die das Spiel kennt; tippe eines an, um es zu ergänzen.</p>' +
+    '<p><b>Halte ein Wort gedrückt</b>, um zu sehen, was du damit tun kannst, zum Beispiel <code>examine lamp</code>. Tippe einen Befehl an, um ihn zu senden, oder zieh den Finger dorthin und lass los. Mit der Maus: Rechtsklick auf das Wort.</p>' +
     '<p>Schreib in der Sprache des Spiels. Englische Spiele verstehen nur Englisch: <code>look</code>, <code>take lamp</code>, <code>north</code>.</p>' +
     '<h3>Dein Platz bleibt erhalten</h3>' +
     '<p>Lamplit merkt sich nach jedem Befehl, wo du bist: Mit <b>weiter</b> in der Bibliothek kommst du genau dorthin zurück. Nimm <b>Speichern</b> für Stellen, zu denen du später vielleicht zurückwillst, und <b>Laden</b>, um dorthin zu springen.</p>' +
