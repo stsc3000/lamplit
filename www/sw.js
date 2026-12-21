@@ -8,12 +8,14 @@ self.addEventListener('fetch', (e) => {
   const req = e.request, url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== location.origin) return;
   const heavy = url.pathname.includes('/engines/'); // big and rarely changing: cache first
+  // the page itself is one entry, whatever link (?play=…) or address (/ or index.html) opened it
+  const key = req.mode === 'navigate' ? url.origin + url.pathname.replace(/\/$/, '/index.html') : req;
   e.respondWith(caches.open(CACHE).then(async (c) => {
-    const hit = await c.match(req);
+    const hit = await c.match(key);
     if (heavy && hit) return hit;
     try {
       const res = await fetch(req);
-      if (res.ok) c.put(req, res.clone());
+      if (res.ok) c.put(key, res.clone());
       return res;
     } catch (err) {
       if (hit) return hit;

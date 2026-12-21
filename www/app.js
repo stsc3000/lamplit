@@ -886,7 +886,7 @@ async function start(game, resume, note) {
     if (!session) { note = NO_THAW; resume = null; }
   }
   if (note && !resume) resume = await newestSave(game.id).catch(() => null); // the next best thing
-  current = game;
+  current = game; clearLink();
   game.lastPlayed = Date.now(); put('games', game).catch(() => {});
   $('lib').hidden = true; $('play').hidden = false; $('cmd').style.visibility = '';
   // a history entry of its own, so the browser's or phone's Back leads to the library
@@ -1009,11 +1009,8 @@ function gameRows(owned, before = () => '') {
   const scroller = document.querySelector('#lib .scroll');
   let close = null; // folds up the open row
 
-  const row = (e) => {
-    const box = el('div', 'srow'), top = el('button'), left = el('span'), more = el('div', 'more');
-    left.append(el('span', 't', e.t), el('span', 'meta', [before(e), e.a, e.y, e.l && langName(e.l), owned.has(e.id) ? tr('in your library') : !e.u && tr('get it elsewhere')].filter(Boolean).join(' \u00b7 ')));
-    top.append(left); if (e.r) { const m = el('span', 'meta', num(e.r, 1) + ' / 5'); m.setAttribute('aria-label', tr('rated {0} out of 5', num(e.r, 1))); top.append(m); }
-    box.append(top); top.setAttribute('aria-expanded', 'false');
+  // fills "more" with what there is to know about a game and the way to play it; big: on a page of its own
+  const details = (e, more, big) => {
     const link = (text, cls) => { const a = el('a', 'btn ' + cls, text); a.href = 'https://ifdb.org/viewgame?id=' + e.id; a.target = '_blank'; a.rel = 'noopener'; return a; };
     const offer = (problem) => {
       more.textContent = '';
@@ -1022,9 +1019,10 @@ function gameRows(owned, before = () => '') {
       if (problem) { const p = el('p', 'note', problem); p.setAttribute('role', 'alert'); more.append(p); }
       const acts = el('div', 'acts'), mine = owned.get(e.id);
       if (mine || e.u) {
-        const b = el('button', 'btn pri', tr(mine && mine.lastPlayed ? 'continue' : problem ? 'try again' : 'play'));
+        const b = el('button', big ? 'big' : 'btn pri', tr(mine && mine.lastPlayed ? 'continue' : problem ? 'try again' : 'play') + (big ? ' →' : ''));
         b.addEventListener('click', async () => { if (mine) { shelfY = scroller.scrollTop; start(mine, await resumeOf(mine.id)); } else load(); });
-        acts.append(b, link(tr('reviews on IFDB ↗'), 'quiet'));
+        const send = el('button', 'btn quiet', tr('share')); send.addEventListener('click', () => shareGame(e, send));
+        if (big) { more.append(b); acts.append(link(tr('reviews on IFDB ↗'), 'quiet'), send); } else acts.append(b, link(tr('reviews on IFDB ↗'), 'quiet'), send);
       } else {
         more.append(el('p', 'note', tr('lamplit can’t fetch this one for you. Its IFDB page says where to get it; once you have the file, add it in the library.')));
         acts.append(link(tr('get it via IFDB ↗'), ''));
@@ -1035,7 +1033,7 @@ function gameRows(owned, before = () => '') {
       stopDownload();
       const mine = download = new AbortController();
       const acts = more.querySelector('.acts'), bar = el('div', 'fetch'), fill = el('i'), line = el('div', 'acts'), stop = el('button', 'btn quiet', tr('cancel'));
-      more.querySelectorAll('.note').forEach((n) => n.remove());
+      more.querySelectorAll('.note, .big').forEach((n) => n.remove());
       const say = el('span', 'meta', tr('fetching from the IF Archive …')); say.setAttribute('role', 'status');
       bar.append(fill); line.append(say, stop); acts.replaceWith(bar, line);
       stop.style.marginLeft = 'auto'; stop.addEventListener('click', () => { stopDownload(); offer(); });
@@ -1052,6 +1050,14 @@ function gameRows(owned, before = () => '') {
         download = null; offer(navigator.onLine ? tr('The download didn’t work. The IF Archive may be busy, or the file may have moved.') : tr('You seem to be offline.'));
       }
     };
+    return offer;
+  };
+  const row = (e) => {
+    const box = el('div', 'srow'), top = el('button'), left = el('span'), more = el('div', 'more');
+    left.append(el('span', 't', e.t), el('span', 'meta', [before(e), e.a, e.y, e.l && langName(e.l), owned.has(e.id) ? tr('in your library') : !e.u && tr('get it elsewhere')].filter(Boolean).join(' \u00b7 ')));
+    top.append(left); if (e.r) { const m = el('span', 'meta', num(e.r, 1) + ' / 5'); m.setAttribute('aria-label', tr('rated {0} out of 5', num(e.r, 1))); top.append(m); }
+    box.append(top); top.setAttribute('aria-expanded', 'false');
+    const offer = details(e, more);
     const unfold = () => {
       if (close) close();
       offer(); box.append(more); box.classList.add('open'); top.setAttribute('aria-expanded', 'true'); shelfOpen = e.id;
@@ -1065,16 +1071,51 @@ function gameRows(owned, before = () => '') {
     if (shelfOpen === e.id) unfold();
     return box;
   };
-  return { row, forget: () => { close = null; } };
+  return { row, details, forget: () => { close = null; } };
 }
 const ownedGames = async () => new Map((await all('games').catch(() => [])).filter((g) => g.ifdb).map((g) => [g.ifdb, g]));
-function openShelf() { stopDownload(); libView = 'find'; shelfY = 0; shelfOpen = null; renderShelf(); }
+async function loadShelf() {
+  if (!shelf) { const r = await fetch('games/shelf.json'); if (!r.ok) throw new Error('status ' + r.status); shelf = await r.json(); for (const e of shelf) { e.key = fold(e.t); e.words = fold([e.t, e.a, e.y || '', e.s, e.g || ''].join(' ')); } }
+}
+function openShelf() { stopDownload(); clearLink(); libView = 'find'; shelfY = 0; shelfOpen = null; renderShelf(); }
+
+/* links to a game: ?play=<IFDB id>, or its title, such as ?play=9:05. Only games from the list, never a file from elsewhere */
+let linked = new URLSearchParams(location.search).get('play');
+function clearLink() { if (linked) { linked = null; history.replaceState(history.state, '', location.pathname); } if (libView === 'link') libView = 'lib'; }
+async function shareGame(e, button) {
+  const url = location.origin + location.pathname.replace(/index\.html$/, '') + '?play=' + e.id;
+  if (navigator.share && !DESKTOP.matches) { navigator.share({ title: e.t, url }).catch(() => {}); return; }
+  try { await navigator.clipboard.writeText(url); button.textContent = tr('link copied'); setTimeout(() => { button.textContent = tr('share'); }, 2500); }
+  catch (err) { window.prompt(tr('Copy this link:'), url); }
+}
+async function renderLink() {
+  let e = null, failed = false;
+  try {
+    await loadShelf();
+    const name = fold(linked).trim();
+    e = shelf.find((x) => x.id === linked) || shelf.filter((x) => x.key === name).sort((a, b) => rank(b) - rank(a))[0];
+  } catch (err) { failed = true; }
+  const owned = await ownedGames();
+  if (libView !== 'link') return;
+  if (!e) {
+    if (!failed) clearLink(); // otherwise keep the link, so reloading tries again
+    libView = 'lib'; await renderLibrary();
+    alertNote(failed ? tr('The list of games couldn’t be loaded. Check your connection and try again.') : tr('The link leads to a game that isn’t in the list.')); return;
+  }
+  const cont = $('cont'), list = $('list'), page = el('div', 'hello one'), more = el('div', 'more'); cont.textContent = ''; list.textContent = ''; alertNote('');
+  document.querySelector('#lib .sect').hidden = true;
+  page.append(el('h1', '', e.t), el('div', 'meta', [e.a, e.y, e.l && langName(e.l)].filter(Boolean).join(' \u00b7 ')), more);
+  gameRows(owned).details(e, more, true)(); cont.append(page);
+  const acts = el('div', 'acts'), lib = el('button', 'btn', tr('library')), other = el('button', 'btn', tr('find games →'));
+  lib.addEventListener('click', () => { stopDownload(); clearLink(); renderLibrary(); }); other.addEventListener('click', openShelf);
+  acts.append(lib, other); list.append(acts);
+}
 
 async function renderShelf() {
   const scroller = document.querySelector('#lib .scroll');
   let owned = new Map();
   try {
-    if (!shelf) { const r = await fetch('games/shelf.json'); if (!r.ok) throw new Error('status ' + r.status); shelf = await r.json(); for (const e of shelf) { e.key = fold(e.t); e.words = fold([e.t, e.a, e.y || '', e.s, e.g || ''].join(' ')); } }
+    await loadShelf();
     owned = await ownedGames();
   } catch (e) { libView = 'lib'; await renderLibrary(); alertNote(tr('The list of games couldn’t be loaded. Check your connection and try again.')); return; }
   if (libView !== 'find') return;
@@ -1160,9 +1201,10 @@ async function renderShelf() {
   $('shYear').addEventListener('change', (ev) => { find.year = +ev.target.value; fresh(); });
   draw(); scroller.scrollTop = shelfY;
 }
-let libView = 'lib';
+let libView = linked ? 'link' : 'lib';
 
 async function renderLibrary() {
+  if (libView === 'link') return renderLink();
   if (libView === 'find') return renderShelf();
   document.querySelector('#lib .sect').hidden = false;
   let games = [];
