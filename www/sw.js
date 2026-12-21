@@ -1,5 +1,5 @@
 // Offline support: cache the app shell and engines on first use; network first for the shell so updates arrive.
-const CACHE = 'lamplit-v1';
+const CACHE = 'lamplit-v2';
 self.addEventListener('install', (e) => { self.skipWaiting(); });
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));

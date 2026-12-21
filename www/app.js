@@ -38,6 +38,7 @@ delete prefs.kb; delete prefs.keyboard; // keyboard settings are gone: always th
 function savePrefs() { try { localStorage.setItem('lamplit-prefs', JSON.stringify(prefs)); } catch (e) {} }
 
 /* ---------------- formats ---------------- */
+const AUTOSAVE = new Set(['zcode', 'glulx', 'tads', 'hugo', 'adrift']); // formats whose autosave has been tested with real games
 const ENGINES = { zcode: 'bocfel', glulx: 'git', tads: 'tads', hugo: 'hugo', adrift: 'scare' };
 function sniff(name, b) {
   const s4 = (o) => String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]);
@@ -91,6 +92,22 @@ function zDictionary(b) {
   } catch (e) { return null; }
 }
 
+/* ---------------- compression in a worker (for autosave) ---------------- */
+let gzWorker = null, gzN = 0;
+const gzJobs = new Map();
+// hands the bytes over to the worker: they can't be used here afterwards
+function gzip(bytes) {
+  return new Promise((res, rej) => {
+    if (!gzWorker) {
+      gzWorker = new Worker('gzip-worker.js');
+      gzWorker.onmessage = (e) => { const j = gzJobs.get(e.data.n); gzJobs.delete(e.data.n); if (j) { if (e.data.gz) j.res(e.data.gz); else j.rej(new Error(e.data.error)); } };
+      gzWorker.onerror = () => { for (const j of gzJobs.values()) j.rej(new Error('worker')); gzJobs.clear(); gzWorker = null; };
+    }
+    gzJobs.set(++gzN, { res, rej });
+    gzWorker.postMessage({ n: gzN, bytes }, [bytes.buffer]);
+  });
+}
+
 /* ---------------- Dialog (files for the interpreter) ---------------- */
 class Dialog {
   constructor() { this.async = true; this.mem = {}; this.work = '/usr'; this.onprompt = null; }
@@ -107,7 +124,7 @@ class Dialog {
     for (const [p, d] of Object.entries(files)) {
       const copy = new Uint8Array(d);
       this.mem[p] = copy;
-      if (p.startsWith('/usr/')) await put('files', { path: p, data: copy.buffer, time: Date.now() }).catch(() => {});
+      if (p.startsWith('/usr/')) await put('files', { path: p, data: copy.buffer, time: Date.now() }).then(() => { if (p.endsWith('.glksave') && this.onsave) this.onsave(); }, () => {});
     }
   }
   async delete(p) { delete this.mem[p]; await del('files', p).catch(() => {}); }
@@ -140,14 +157,18 @@ const PREPS1 = { look: ['at', 'under', 'in', 'behind', 'through'], talk: ['to', 
 const ALLPREPS = new Set(Object.values(PREPS).flat().concat(Object.values(PREPS1).flat()));
 const ABBREV = new Set(['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw', 'u', 'd', 'x', 'i', 'l', 'z', 'g', 'q']);
 
+const allIn = (rs, style) => rs.every((r) => r.style === style || !r.text.trim());
+
 /* ---------------- the player (GlkOte implementation + UI) ---------------- */
 class Player {
   constructor() {
     this.story = $('inner'); this.box = $('story'); this.input = $('in'); this.mir = $('mir');
+    this.unsaved = 0; // roughly how much play a save would keep: 5 per command, 1 per key press
     this.seen = new Map(); this.turnNo = 0; this.history = [];
     this.pendingPrompt = false; this.lastP = null; this.winBuffer = null; this.winGrid = null;
     this.inputReq = null; this.gen = 0; this.waiting = false; this.dict = null; this.promptMode = null;
     this.grids = {}; this.charQueue = [];
+    this.vm = null; this.thaw = null; this.touched = false; this.autoOK = false; this.saving = null; this.lastCmd = '';
     this.bindUI();
   }
 
@@ -163,7 +184,12 @@ class Player {
   }
   dispose() {
     this.dead = true; if (this.ac) this.ac.abort(); if (this.ro) this.ro.disconnect();
-    if (this.timer) { clearInterval(this.timer); this.timer = null; }
+    this.setTimer(0); clearTimeout(this.autoT);
+  }
+  setTimer(ms) {
+    if (this.timer) clearInterval(this.timer);
+    this.timerMs = ms || 0;
+    this.timer = ms ? setInterval(() => { if (!this.waiting && this.inputReq) this.send({ type: 'timer' }); }, ms) : null;
   }
   send(ev) {
     if (this.waiting || this.dead) return;
@@ -172,7 +198,8 @@ class Player {
   update(d) {
     if (this.dead) return;
     this.waiting = false;
-    if (d.type === 'error') { this.endResume(); this.say('[Interpreter error: ' + d.message + ']'); return; }
+    if (this.thaw && d.type !== 'error') return; // the opening of a game that is about to be replaced by its autosave
+    if (d.type === 'error') { this.thaw = null; this.endResume(); this.say('[Interpreter error: ' + d.message + ']'); return; }
     if (d.type === 'pass') return;
     if (d.type === 'retry') { setTimeout(() => this.send({ type: 'refresh' }), 2000); return; }
     if (d.type !== 'update' || d.gen === this.gen) return;
@@ -197,10 +224,10 @@ class Player {
       else if (this.grids[c.id]) this.grid(c);
     }
     this.endTurn(turn);
-    if (this.timer) { clearInterval(this.timer); this.timer = null; }
+    this.setTimer(0);
     this.inputReq = (d.input || []).find((i) => i.type === 'line') || (d.input || []).find((i) => i.type === 'char') || null;
     this.special = d.specialinput && d.specialinput.type === 'fileref_prompt' ? d.specialinput : null;
-    if (d.timer) this.timer = setInterval(() => { if (!this.waiting && this.inputReq) this.send({ type: 'timer' }); }, d.timer);
+    if (d.timer) this.setTimer(d.timer);
     this.renderGrids();
     if (this.special) this.filePrompt(this.special);
     else this.setInputMode();
@@ -208,8 +235,52 @@ class Player {
     else if (this.inputReq && this.inputReq.type === 'char' && this.charQueue.length) setTimeout(() => this.sendChar(this.charQueue.shift(), true), 60);
     else this.charQueue = [];
     if (this.resume) this.autoResume();
+    if (this.note && !this.resume && this.inputReq) { const n = this.note; this.note = null; this.say(n); }
   }
-  // "continue": restore the newest save by itself. Many games open with "press space" or a yes/no question, so get
+  /* ---- autosave: the whole state of the engine, kept after every turn (see tools/patch-engines.mjs) ---- */
+  // called whenever the engine starts waiting for input
+  idle() {
+    if (this.thaw) { this.unfreeze(this.thaw); return; }
+    if (!this.touched) return;
+    clearTimeout(this.autoT); this.autoT = setTimeout(() => this.autosave(), 600); // after the new text has slid in
+  }
+  // returns a promise that settles once the newest state is stored
+  autosave() {
+    clearTimeout(this.autoT);
+    if (this.saving) return this.saving.then(() => this.touched && !this.dead ? this.autosave() : undefined);
+    // not while naming a file, and not after "quit": you want to come back to the turn before
+    if (!this.touched || this.dead || this.over || this.resume || this.thaw || this.promptMode || !this.inputReq || /^(q|quit)$/i.test(this.lastCmd)) return Promise.resolve();
+    if (this.unsaved < 5 && !this.autoOK) return Promise.resolve(); // a new game replaces the last one's autosave once it is really played
+    const snap = this.vm && this.vm.lamplitSnapshot && window.CompressionStream ? this.vm.lamplitSnapshot() : null;
+    if (!snap) return Promise.resolve();
+    this.touched = false;
+    const ui = { html: this.story.innerHTML, openP: !!this.lastP && this.lastP === [...this.story.querySelectorAll('p')].pop(),
+      turnNo: this.turnNo, seen: [...this.seen], history: this.history, gen: this.gen, winBuffer: this.winBuffer, winGrid: this.winGrid, grids: this.grids,
+      inputReq: this.inputReq, pendingPrompt: this.pendingPrompt, timerMs: this.timerMs, unsaved: this.unsaved };
+    const rec = { id: this.gameId, engine: this.vm.lamplitEngine, buffer: snap.buffer, data: snap.data, sp: snap.sp, ui: structuredClone(ui), time: Date.now() };
+    this.saving = (async () => {
+      rec.mem = await gzip(snap.mem);
+      await put('sessions', rec);
+      await put('files', { path: '/auto/' + rec.id, time: rec.time, unsaved: ui.unsaved }); // the small part, for the library
+      this.autoOK = true;
+    })().catch(() => { this.autoOK = false; }).then(() => { this.saving = null; });
+    return this.saving;
+  }
+  unfreeze(rec) {
+    this.thaw = null;
+    if (!this.vm.lamplitRestore(rec)) { start(current, null, NO_THAW); return; }
+    const u = rec.ui;
+    this.story.innerHTML = u.html;
+    for (const k of ['turnNo', 'history', 'gen', 'winBuffer', 'winGrid', 'grids', 'inputReq', 'pendingPrompt', 'unsaved']) this[k] = u[k];
+    this.seen = new Map(u.seen);
+    this.lastP = u.openP ? [...this.story.querySelectorAll('p')].pop() : null;
+    this.waiting = false; this.autoOK = true;
+    this.setTimer(u.timerMs);
+    this.box.style.visibility = ''; this.renderGrids(); this.setInputMode();
+    this.anchor = [...this.story.querySelectorAll('.turn')].pop() || null; this.userScrolled = false;
+    requestAnimationFrame(() => { this.reanchor(); this.updateMore(); });
+  }
+  // "continue" without an autosave: restore the newest save by itself. Many games open with "press space" or a yes/no question, so get
   // past those (out of sight) until a command prompt takes "restore". The restore replaces whatever was answered here.
   // If that never happens, hand control back to the player.
   autoResume() {
@@ -353,8 +424,9 @@ class Player {
       p.textContent = '> ' + cmd;
       this.lastP = p;
     } else {
-      if (rs.some((r) => r.style === 'subheader')) p.className = 'hd';
-      else if (rs.some((r) => r.style === 'header')) p.className = 'title';
+      // a heading only if all of it is: games also use the heading style for single bold words
+      if (allIn(rs, 'subheader')) p.className = 'hd';
+      else if (allIn(rs, 'header')) p.className = 'title';
       else if (rs.every((r) => r.style === 'preformatted' || !r.text.trim())) p.className = 'pre';
       else if (rs.some((r) => r.style === 'blockquote')) p.className = 'bq';
       this.fill(p, rs);
@@ -363,11 +435,16 @@ class Player {
     turn.append(p);
   }
   fill(p, rs) {
+    // a bold start that goes on as normal text was no heading after all
+    if (p.className === 'hd' && p.childNodes.length && rs.some((r) => r.text.trim() && r.style !== 'subheader')) {
+      const s = document.createElement('strong'); s.append(...p.childNodes); p.append(s); p.className = '';
+    }
     for (const r of rs) {
       let node;
       const t = r.text.replace(/'/g, '’');
       if (r.style === 'emphasized' || r.style === 'note') { node = document.createElement('em'); node.textContent = t; }
       else if (r.style === 'alert') { node = document.createElement('strong'); node.textContent = t; }
+      else if ((r.style === 'subheader' || r.style === 'header') && !/^(hd|title)$/.test(p.className)) { node = document.createElement('strong'); node.append(withDirections(t)); }
       else if (r.style === 'preformatted' && p.className !== 'pre') { node = document.createElement('span'); node.className = 'pre'; node.textContent = r.text; }
       else if (p.className === 'pre') node = document.createTextNode(r.text);
       else node = withDirections(t);
@@ -440,9 +517,19 @@ class Player {
     const t = this.beginTurn(); const p = document.createElement('p'); p.textContent = text; t.append(p); this.endTurn(t);
   }
   ended() {
-    this.over = true;
+    this.over = true; this.unsaved = 0;
     this.inputReq = null; this.setInputMode();
-    this.say('[The story has ended. Go back to the library to play again.]');
+    $('cmd').style.visibility = 'hidden'; this.input.blur();
+    const game = current, t = this.beginTurn(), p = document.createElement('p'), acts = document.createElement('div');
+    p.textContent = '[The story has ended.]'; acts.className = 'endacts';
+    const add = (label, fn) => {
+      const b = document.createElement('button'); b.className = 'btn'; b.textContent = label;
+      b.addEventListener('click', (e) => { e.stopPropagation(); fn(); }); acts.append(b); return b;
+    };
+    const first = add('play again', () => start(game)), lib = add('library', leaveGame);
+    t.append(p, acts); this.endTurn(t);
+    if (DESKTOP.matches) first.focus({ preventScroll: true });
+    newestSave(game.id).then((s) => { if (s) lib.before(add('restore \u201c' + s.name + '\u201d', () => start(game, s))); }).catch(() => {});
   }
 
   /* ---- input ---- */
@@ -473,13 +560,15 @@ class Player {
     if (this.promptMode) {
       const pm = this.promptMode; this.promptMode = null; $('tag').hidden = true;
       this.input.value = ''; this.paint();
+      if (v && !pm.save) this.unsaved = 0; // restored
+      this.touched = true;
       pm.resolve(v ? v.replace(/[^\w .-]/g, '').trim() : null);
       return;
     }
     const r = this.inputReq;
     if (!r || r.type !== 'line') return;
     if (v) { this.history = this.history.filter((h) => h !== v); this.history.push(v); if (this.history.length > 100) this.history.shift(); }
-    this.histPos = null;
+    this.histPos = null; this.unsaved += 5; this.touched = true; this.lastCmd = v;
     this.input.value = ''; this.inputReq = null; this.paint();
     this.send({ type: 'line', window: r.id, value: v });
   }
@@ -487,6 +576,7 @@ class Player {
     const r = this.inputReq;
     if (!r || r.type !== 'char') return;
     if (!queued) this.charQueue = [];
+    if (!this.resume) { this.unsaved++; this.touched = true; this.lastCmd = ''; }
     this.inputReq = null;
     this.send({ type: 'char', window: r.id, value: v });
   }
@@ -659,6 +749,12 @@ class Player {
     on(this.input, 'focus', () => { hideBar(); [350, 750, 1300].forEach((ms) => setTimeout(() => this.reanchor(), ms)); });
     on(document, 'selectionchange', () => { if (document.activeElement === this.input) this.paint(); });
     on(this.input, 'keydown', (e) => {
+      if (this.charMode) return; // the game wants a key: see the document handler below
+      if (e.key === 'PageUp' || e.key === 'PageDown') {
+        e.preventDefault(); this.userScrolled = true;
+        this.box.scrollBy({ top: (e.key === 'PageUp' ? -1 : 1) * this.box.clientHeight * 0.85, behavior: 'smooth' });
+        return;
+      }
       // Tab takes the first suggestion, even before you type any of it; the right arrow only completes a half-typed word
       if (((e.key === 'Tab' && !e.shiftKey) || (e.key === 'ArrowRight' && this.mir.querySelector('.gh'))) && !this.charMode && this.best && this.input.selectionStart === this.input.value.length) { e.preventDefault(); this.accept1(this.best); }
       else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
@@ -706,7 +802,14 @@ class Player {
     ['touchmove', 'wheel'].forEach((ev) => on(this.box, ev, () => { this.userScrolled = true; }, { passive: true }));
     on(this.box, 'keydown', (e) => { if (/^(Arrow|Page|Home|End)/.test(e.key)) this.userScrolled = true; });
     on(document, 'keydown', (e) => {
-      if (!this.inputReq || this.inputReq.type !== 'char' || $('play').hidden || document.activeElement === this.input) return;
+      if (!this.inputReq || $('play').hidden || !$('sheet').hidden || e.ctrlKey || e.metaKey || e.altKey) return;
+      const inInput = document.activeElement === this.input;
+      if (this.inputReq.type !== 'char') {
+        // typing always lands in the command line, wherever the focus went
+        if (DESKTOP.matches && document.activeElement === document.body && e.key.length === 1) this.input.focus({ preventScroll: true });
+        return;
+      }
+      if (inInput && (e.key.length === 1 || /^(Enter|Backspace|Tab)$/.test(e.key))) return; // these arrive through the input itself
       const map = { Enter: 'return', Escape: 'escape', ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Backspace: 'delete', Tab: 'tab', PageUp: 'pageup', PageDown: 'pagedown', Home: 'home', End: 'end' };
       const v = map[e.key] || (e.key.length === 1 ? e.key : null);
       if (v) { e.preventDefault(); this.sendChar(v); }
@@ -731,33 +834,79 @@ function hideBar() {
 /* ---------------- app shell ---------------- */
 let player = null, current = null;
 
-async function start(game, resume) {
+// resume: { auto: true } for the autosave, a named save, or nothing for a new game
+const NO_THAW = '[Lamplit can\u2019t reopen your exact place, probably because it has been updated.]';
+async function start(game, resume, note) {
+  const before = player;
+  if (before) await before.autosave();
+  let session = null;
+  if (resume && resume.auto) {
+    session = await get('sessions', game.id).catch(() => null);
+    try { if (session) session.mem = new Uint8Array(await new Response(new Blob([session.mem]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()); } catch (e) { session = null; }
+    if (!session) { note = NO_THAW; resume = null; }
+  }
+  if (note && !resume) resume = await newestSave(game.id).catch(() => null); // the next best thing
   current = game;
   game.lastPlayed = Date.now(); put('games', game).catch(() => {});
-  $('lib').hidden = true; $('play').hidden = false;
+  $('lib').hidden = true; $('play').hidden = false; $('cmd').style.visibility = '';
+  // a history entry of its own, so the browser's or phone's Back leads to the library
+  if (!(history.state && history.state.play)) history.pushState({ play: true }, '');
   $('loc').textContent = game.title.toUpperCase(); $('score').textContent = '';
   $('inner').textContent = ''; $('gridx').hidden = true; $('menu').hidden = true; $('story').style.visibility = '';
   showBar(3500);
   if (player) player.dispose();
   player = new Player();
+  if (DESKTOP.matches) player.input.focus({ preventScroll: true });
   const dialog = new Dialog();
   dialog.work = '/usr/' + game.id;
   const data = new Uint8Array(game.data);
   dialog.mem['/story/' + game.file] = data;
-  player.dialog = dialog;
-  if (resume) { player.resume = { name: resume.name, time: resume.time, keys: 0, lines: 0 }; $('story').style.visibility = 'hidden'; }
+  player.note = note || null;
+  player.dialog = dialog; player.gameId = game.id; const pl = player; dialog.onsave = () => { pl.unsaved = 0; };
+  if (session) { player.thaw = session; $('story').style.visibility = 'hidden'; }
+  else if (resume) { player.resume = { name: resume.name, time: resume.time, keys: 0, lines: 0 }; $('story').style.visibility = 'hidden'; }
   if (game.format === 'zcode') player.dict = zDictionary(data);
   try {
     const mod = await import('./engines/' + ENGINES[game.format] + '.js');
     const vm = await mod.default();
+    if (session && session.engine !== vm.lamplitEngine) { pl.thaw = null; start(game, null, NO_THAW); return; }
+    if (AUTOSAVE.has(game.format)) { pl.vm = vm; vm.lamplitIdle = () => { if (!pl.dead) pl.idle(); }; }
     vm.start({ arguments: ['/story/' + game.file], Dialog: dialog, GlkOte: player });
   } catch (e) {
-    player.endResume(); player.say('[Could not start the interpreter: ' + (e && e.message || e) + ']');
+    pl.thaw = null; pl.endResume(); pl.say('[Could not start the interpreter: ' + (e && e.message || e) + ']');
   }
 }
 
+async function newestSave(id) {
+  const pre = '/usr/' + id + '/', ext = '.glksave';
+  const fs = (await all('files')).filter((f) => f.path.startsWith(pre) && f.path.endsWith(ext)).sort((a, b) => b.time - a.time);
+  return fs.length ? { name: fs[0].path.slice(pre.length, -ext.length), time: fs[0].time } : null;
+}
+
+// ask before throwing away play that isn't saved
+function ifSaved(question, go, label) {
+  if (!player || player.unsaved < 5) { go(); return; }
+  const pan = $('pan'); pan.textContent = '';
+  const q = document.createElement('p'); q.className = 'ask'; q.textContent = question; pan.append(q);
+  const add = (text, fn) => { const b = document.createElement('button'); b.className = 'it'; b.textContent = text; b.addEventListener('click', () => { closeMenu(); fn(); }); pan.append(b); };
+  if (player.inputReq && player.inputReq.type === 'line' && !player.promptMode) add('Save first', () => cmd('save'));
+  add(label, () => { player.unsaved = 0; go(); });
+  add('Keep playing', () => {});
+  openSheet();
+}
+function leaveGame() { if (history.state && history.state.play) history.back(); else ifSaved(LEAVE_Q, backToLibrary, 'Leave without saving'); }
+const LEAVE_Q = 'Your latest progress isn\u2019t saved.';
+window.addEventListener('popstate', () => {
+  if ($('play').hidden || (history.state && history.state.play)) return;
+  const stay = () => history.pushState({ play: true }, '');
+  if (!$('sheet').hidden) { stay(); closeMenu(); return; } // Back closes an open menu first
+  if (player && player.unsaved >= 5 && !player.autoOK) { stay(); ifSaved(LEAVE_Q, leaveGame, 'Leave without saving'); return; }
+  backToLibrary();
+});
+
 function backToLibrary() {
-  $('sheet').hidden = true; $('play').hidden = true; $('lib').hidden = false; renderLibrary();
+  hideSheet(); $('play').hidden = true; $('lib').hidden = false; renderLibrary();
+  if (player) { const p = player; clearInterval(p.timer); p.autosave().then(() => { p.dispose(); if (!$('lib').hidden) renderLibrary(); }); }
 }
 
 async function addFile(file, title) {
@@ -815,9 +964,10 @@ async function renderLibrary() {
   try { games = await all('games'); } catch (e) { alertNote(e && e.message === 'blocked' ? 'Lamplit is open in another tab. Close it and reload this page.' : 'Storage isn’t available in this browser view, so games can’t be kept.'); }
   games.sort((a, b) => (b.lastPlayed || b.added) - (a.lastPlayed || a.added));
   // saves per game: newest first, from the files the interpreter wrote under /usr/<game id>/
-  const saves = {};
+  const saves = {}, autos = {};
   try {
     for (const f of await all('files')) {
+      if (f.path.startsWith('/auto/')) { autos[f.path.slice(6)] = f; continue; }
       const m = f.path.match(/^\/usr\/([^/]+)\/(.+)\.glksave$/); if (!m) continue;
       (saves[m[1]] = saves[m[1]] || []).push({ name: m[2], time: f.time || 0 });
     }
@@ -828,10 +978,23 @@ async function renderLibrary() {
     const b = document.createElement('button'); b.className = 'btn' + (kind ? ' ' + kind : ''); b.textContent = label;
     if (aria) b.setAttribute('aria-label', aria); b.addEventListener('click', fn); return b;
   };
-  // continue (newest save) or play, plus "new" when there are saves
+  // asks once more on the button itself
+  const twice = (b, fn) => b.addEventListener('click', () => {
+    if (b.dataset.sure) { fn(); return; }
+    const label = b.textContent;
+    b.dataset.sure = '1'; b.textContent = 'sure?'; b.classList.add('warn');
+    setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = label; b.classList.remove('warn'); } }, 3000);
+  });
+  // where "continue" leads: the autosave, or a named save if that is newer
+  const place = (g) => { const au = autos[g.id], sv = saves[g.id]; return au && (!sv || au.time >= sv[0].time) ? { auto: true } : sv && sv[0]; };
+  // continue or play, plus "new" when there is something to continue
   const playActs = (g, acts) => {
-    const sv = saves[g.id];
-    if (sv) { const c = btn('continue', 'pri', () => start(g, sv[0]), 'Continue ' + g.title); c.title = 'Restores \u201c' + sv[0].name + '\u201d'; acts.append(c, btn('new game', '', () => start(g), 'New game of ' + g.title)); }
+    const sv = place(g);
+    if (sv) { const c = btn('continue', 'pri', () => start(g, sv), 'Continue ' + g.title); c.title = sv.auto ? 'Picks up where you left off' : 'Restores \u201c' + sv.name + '\u201d';
+      const fresh = btn('new game', '', () => {}, 'New game of ' + g.title), au = autos[g.id];
+      // starting over replaces the autosave, so ask if it holds play that isn't in a named save
+      if (au && au.unsaved >= 5) twice(fresh, () => start(g)); else fresh.addEventListener('click', () => start(g));
+      acts.append(c, fresh); }
     else acts.append(btn(g.lastPlayed ? 'play' : 'start', 'pri', () => start(g), 'Play ' + g.title));
   };
   const cont = $('cont'), list = $('list');
@@ -858,14 +1021,11 @@ async function renderLibrary() {
     open.querySelector('.t').textContent = g.title;
     open.querySelector('.meta').textContent = FMT_LABEL[g.format] + ' · ' + kb(g.size) + (g.lastPlayed ? ' · played ' + ago(g.lastPlayed) : ' · not started') + saveNote(g);
     // with saves, tapping a game continues from the newest one; "new" starts over
-    const sv = saves[g.id];
-    open.addEventListener('click', () => start(g, sv && sv[0]));
+    open.addEventListener('click', () => start(g, place(g)));
     const acts = document.createElement('div'); acts.className = 'acts';
     playActs(g, acts);
-    const rm = btn('remove', 'quiet', async () => {
-      if (rm.dataset.sure) { await del('games', g.id); renderLibrary(); }
-      else { rm.dataset.sure = '1'; rm.textContent = 'sure?'; rm.classList.add('warn'); setTimeout(() => { if (rm.isConnected) { delete rm.dataset.sure; rm.textContent = 'remove'; rm.classList.remove('warn'); } }, 3000); }
-    }, 'Remove ' + g.title);
+    const rm = btn('remove', 'quiet', () => {}, 'Remove ' + g.title);
+    twice(rm, async () => { await del('games', g.id); await del('sessions', g.id); await del('files', '/auto/' + g.id); renderLibrary(); });
     rm.style.marginLeft = 'auto'; acts.append(rm);
     row.append(open, acts); list.append(row);
   }
@@ -887,9 +1047,10 @@ function openMenu() {
     ['Undo', '', () => cmd('undo')],
     ['Save', '', () => cmd('save')],
     ['Restore', '', () => cmd('restore')],
-    ['Restart', '', () => current && start(current)]]),
+    ['Restart', '', () => current && ifSaved('Restart? Your latest progress isn\u2019t saved.', () => start(current), 'Restart without saving')]]),
     ['Help', '', () => openHelp()],
     ['Fullscreen', document.fullscreenElement ? 'on' : (fsRefused ? 'not allowed here' : 'off'), () => toggleFullscreen(), true],
+    ['Text size', textSize(), () => { prefs.size = SIZES[(SIZES.indexOf(textSize()) + 1) % 3]; savePrefs(); applySize(); openMenu(); }, true],
     ['Theme', themeName(), () => openThemes(), true]
   ];
   for (const [label, val, fn, stay] of items) {
@@ -898,7 +1059,17 @@ function openMenu() {
     b.addEventListener('click', () => { if (!stay) closeMenu(); fn(); });
     pan.append(b);
   }
-  $('sheet').hidden = false;
+  openSheet();
+}
+// while the sheet is open, keys and focus stay in it
+function openSheet() { $('sheet').hidden = false; $('play').inert = $('lib').inert = true; $('pan').focus({ preventScroll: true }); }
+function hideSheet() { $('sheet').hidden = true; $('play').inert = $('lib').inert = false; }
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('sheet').hidden) { e.preventDefault(); e.stopPropagation(); closeMenu(); } }, true);
+const SIZES = ['small', 'medium', 'large'];
+function textSize() { return SIZES.includes(prefs.size) ? prefs.size : 'medium'; }
+function applySize() {
+  for (const s of SIZES) document.documentElement.classList.toggle('tz-' + s, s === textSize());
+  if (player && !$('play').hidden) requestAnimationFrame(() => { player.reanchor(); player.updateMore(); });
 }
 let fsRefused = false;
 async function toggleFullscreen() {
@@ -918,16 +1089,23 @@ function openHelp() {
     '<p><b>Type</b> <code>.</code> and the story scrolls down half a page; <code>,</code> scrolls back up. Handy when your thumbs are on the keyboard.</p>' +
     '<p>The thin <b>line above the command line</b> shows how much of the new text you have read. It disappears at the end.</p>' +
     '<p>New text stops at its first line, so you can start reading at the top. Scroll down to read on.</p>' +
+    '<p>With a keyboard, <b>Page Up</b> and <b>Page Down</b> scroll the story while you type.</p>' +
     '<h3>The top bar</h3>' +
     '<p><b>\u2039</b> returns to the library, <b>\u22ef</b> opens this menu. With a mouse the bar always shows. On a touch screen it hides while you read: <b>scroll up</b> or <b>tap the top edge</b> of the story to bring it back. When the story is short enough that it can\u2019t scroll, the bar simply stays.</p>' +
     '<h3>Commands</h3>' +
     '<p><b>Tap a word</b> in the story to add it to your command. The row above the keyboard suggests words the game knows; tap one to complete it.</p>' +
+    '<h3>Your place is kept</h3>' +
+    '<p>Lamplit remembers where you are after every command: <b>continue</b> in the library brings you back to that spot. Use <b>save</b> for places you may want to return to later, and <b>restore</b> to go there.</p>' +
     '<h3>Adding games</h3>' +
     '<p>Download a story file (.z5, .zblorb, .ulx, .gblorb, .t3, .gam \u2026) from <b>ifdb.org</b> or the IF Archive, then tap <b>+ add</b> in the library.</p>';
   const ok = document.createElement('button'); ok.className = 'it'; ok.textContent = 'Close'; ok.addEventListener('click', closeMenu);
-  pan.append(d, ok); $('sheet').hidden = false;
+  pan.append(d, ok); openSheet();
 }
-function closeMenu() { $('sheet').hidden = true; showBar(1500); }
+function closeMenu() {
+  hideSheet(); showBar(1500);
+  if ($('play').hidden) $('libMenuBtn').focus({ preventScroll: true });
+  else if (DESKTOP.matches && player && !player.over) player.input.focus({ preventScroll: true });
+}
 function cmd(text) {
   if (!player || !player.inputReq || player.inputReq.type !== 'line' || player.promptMode) return;
   player.input.value = text; player.submit();
@@ -980,6 +1158,7 @@ function openThemes() {
     b.addEventListener('click', () => { prefs.theme = id; savePrefs(); applyTheme(); openThemes(); });
     pan.append(b);
   }
+  openSheet();
 }
 
 
@@ -1016,7 +1195,7 @@ function fit() {
 }
 if (window.visualViewport) window.visualViewport.addEventListener('resize', fit);
 window.addEventListener('resize', fit);
-fit(); applyTheme();
+fit(); applyTheme(); applySize();
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => player && player.reanchor());
 $('addBtn').addEventListener('click', () => $('file').click());
 $('file').addEventListener('change', async (e) => {
@@ -1025,7 +1204,9 @@ $('file').addEventListener('change', async (e) => {
   const g = await addFile(f).catch(() => null);
   if (g) start(g); else renderLibrary();
 });
-$('back').addEventListener('click', backToLibrary);
+$('back').addEventListener('click', leaveGame);
+// phones may close the app any time once it is out of sight
+document.addEventListener('visibilitychange', () => { if (document.hidden && player && !$('play').hidden) player.autosave(); });
 $('menuBtn').addEventListener('click', openMenu);
 $('libMenuBtn').addEventListener('click', openMenu);
 $('sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') closeMenu(); });

@@ -29,7 +29,7 @@ A minimal, beautiful interactive fiction player for Android (a PWA).
 
 ## MVP — must have
 
-1. **Autosave and resume** — postponed: manual save for now. Replay-based resume was tried and rejected. Real autosave needs Glk-level support that RemGlk-rs (used by emglken) doesn't have yet; options to revisit: Quixe for Glulx (has autosave, as in Lectrote), a Bocfel build with autosave enabled, or waiting for RemGlk-rs autosave.
+1. ~~Autosave and resume~~ — done. After every turn the engine's whole memory is stored (Asyncify keeps the call stack in there too), so **continue** brings back the exact spot, undo included. The engines are patched for this by `tools/patch-engines.mjs`: run it again after updating emglken and raise `CACHE` in `www/sw.js`. An autosave only fits the engine build that made it; otherwise continue falls back to the newest named save.
 2. ~~Full status window and menus~~ — done. Test with real menu games (Inform 6 DoMenu, Inform 7 Menus extension).
 3. **Clickable links** — hyperlink support for Glulx games that use tappable words.
 4. **Game end and errors** — clear restart / restore / undo choice after death or the end; readable interpreter crash and `quit` handling.

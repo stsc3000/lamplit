@@ -655,17 +655,45 @@ function _emglken_get_dirs(buffer) {
   writeBufferJSON(buffer, dirs);
 }
 
+// lamplit: begin snapshot patch (tools/patch-engines.mjs)
+var lamplitBuffer = 0, lamplitWaiting = false;
+var lamplitStack = () => stackAlloc(0); // reads the stack pointer; not every engine exports a getter
+Module.lamplitEngine = "3cde16640dbe3d09";
+// the state of the game, or null while it is running
+Module.lamplitSnapshot = () => {
+  if (!lamplitWaiting || Asyncify.state !== Asyncify.State.Normal || !Asyncify.currData) return null;
+  return { mem: HEAPU8.slice(), buffer: lamplitBuffer, data: Asyncify.currData, sp: lamplitStack() };
+};
+// puts a snapshot into a freshly started game that waits for its first input; false if it doesn't fit
+Module.lamplitRestore = snap => {
+  if (!lamplitWaiting || Asyncify.state !== Asyncify.State.Normal) return false;
+  if (!Asyncify.callStackIdToFunc.has(new DataView(snap.mem.buffer, snap.mem.byteOffset).getInt32(snap.data + 8, true))) return false;
+  var missing = snap.mem.length - wasmMemory.buffer.byteLength;
+  if (missing > 0) wasmMemory.grow(missing / 65536);
+  updateMemoryViews();
+  HEAPU8.set(snap.mem);
+  HEAPU8.fill(0, snap.mem.length);
+  stackAlloc(lamplitStack() - snap.sp); // sets the stack pointer: unwinding leaves it where the game was waiting, which differs from place to place
+  lamplitBuffer = snap.buffer;
+  Asyncify.currData = snap.data;
+  return true;
+};
 var _emglken_get_glkote_event = function emglken_get_glkote_event(buffer) {
+  lamplitBuffer = buffer;
   return Asyncify.handleAsync(async () => {
     if (!glkote_event_data) {
+      lamplitWaiting = true;
+      setTimeout(() => Module.lamplitIdle && Module.lamplitIdle());
       await new Promise(resolve => {
         glkote_event_ready = resolve;
       });
+      lamplitWaiting = false;
     }
-    writeBufferJSON(buffer, glkote_event_data);
+    writeBufferJSON(lamplitBuffer, glkote_event_data);
     glkote_event_data = null;
   });
 };
+// lamplit: end snapshot patch
 
 _emglken_get_glkote_event.isAsync = true;
 
