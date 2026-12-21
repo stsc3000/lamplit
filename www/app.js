@@ -282,6 +282,9 @@ class Player {
     const el = this.box, bar = document.getElementById('prog'); if (!bar) return;
     const more = el.scrollTop + el.clientHeight < el.scrollHeight - 8;
     bar.classList.toggle('on', more);
+    // nothing to scroll: there is no scroll gesture to reveal the top bar, so keep it showing
+    const fits = el.scrollHeight <= el.clientHeight + 2;
+    if (fits !== this.fits) { this.fits = fits; if (fits) showBar(0); else showBar(1200); }
     if (!more) return;
     // measured over the newest reply, not the whole transcript, so the line actually moves
     let start = 0;
@@ -700,7 +703,7 @@ function showBar(ms = 2500) {
   clearTimeout(barTimer); if (ms) barTimer = setTimeout(hideBar, ms);
 }
 function hideBar() {
-  if (player && player.menuOn) return;
+  if (player && (player.menuOn || player.fits)) return;
   if (!$('sheet').hidden) return;
   document.querySelector('#play .bar').classList.remove('show');
 }
@@ -750,43 +753,14 @@ async function addFile(file, title) {
 function alertNote(t) { $('libnote').textContent = t; }
 
 
-/* ---------------- IFComp shelf: entries from IFDB, downloaded on demand ---------------- */
-const PROXY = 'https://iplayif.com/proxy/?url=';
-const STORY_RE = /\.(z[1-8]|zblorb|zlb|ulx|gblorb|glb|blb|blorb|gam|t3|hex)$/i;
-// try the site directly; if the browser blocks it (CORS), go through Parchment's proxy
-// last resort for IFDB lookups: public CORS relays (IFDB sends no CORS header; Parchment's proxy only passes story files)
-const RELAYS = ['https://api.allorigins.win/raw?url=', 'https://corsproxy.io/?url='];
-async function getBytes(url, relays = []) {
-  for (const u of [url, PROXY + encodeURIComponent(url), ...relays.map((r) => r + encodeURIComponent(url))]) {
-    try { const r = await fetch(u); if (r.ok) return new Uint8Array(await r.arrayBuffer()); } catch (e) {}
-  }
-  throw new Error('download blocked');
-}
-let fflate = null;
-async function unzip(b) {
-  if (!fflate) fflate = await import('https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js');
-  const files = fflate.unzipSync(b, { filter: (f) => STORY_RE.test(f.name) && !/__MACOSX/.test(f.name) });
-  const best = Object.entries(files).sort((x, y) => y[1].length - x[1].length)[0];
-  if (!best) throw new Error('no story file in the zip');
-  return { name: best[0].split('/').pop(), data: best[1] };
-}
-async function fetchIfdbGame(e) {
-  let j; try { j = JSON.parse(new TextDecoder().decode(await getBytes('https://ifdb.org/viewgame?json&id=' + e.id, RELAYS))); } catch (err) { throw new Error('IFDB lookup blocked'); }
-  const links = ((j.ifdb && j.ifdb.downloads && j.ifdb.downloads.links) || []).filter((l) => l.isGame !== false);
-  const pick = links.find((l) => STORY_RE.test(l.url)) || links.find((l) => /\.zip$/i.test(l.url));
-  if (!pick) throw new Error('no playable file listed on IFDB');
-  let name = decodeURIComponent(pick.url.split('/').pop().split('?')[0]), data;
-  try { data = await getBytes(pick.url, RELAYS); } catch (err) { throw new Error('file download blocked'); }
-  if (data[0] === 0x50 && data[1] === 0x4b) ({ name, data } = await unzip(data));
-  return addFile(new File([data], name), e.t);
-}
+/* ---------------- IFComp shelf: entries link to IFDB; you download the file there and add it with + add ---------------- */
 let shelf = null, shelfQ = '', shelfTop = false;
 async function renderShelf() {
   if (!shelf) shelf = await (await fetch('games/ifcomp.json')).json();
   const cont = $('cont'), list = $('list'); cont.textContent = ''; list.textContent = '';
   document.querySelector('#lib .sect').hidden = true;
   const head = document.createElement('div'); head.className = 'shelfhead';
-  head.innerHTML = '<div class="acts"><button class="btn" id="shBack">\u2190 library</button><button class="btn quiet" id="shTop" style="margin-left:auto"></button></div><input id="shQ" type="search" placeholder="search title, author, year" autocomplete="off">';
+  head.innerHTML = '<div class="acts"><button class="btn" id="shBack">\u2190 library</button><button class="btn quiet" id="shTop" style="margin-left:auto"></button></div><p class="note" style="margin:10px 0 6px">Lamplit can\u2019t download from IFDB itself. Tap a game to open its IFDB page, download the story file there (a zip is fine, unzip it first), then come back and tap <b>+ add</b> in the library.</p><input id="shQ" type="search" placeholder="search title, author, year" autocomplete="off">';
   cont.append(head);
   $('shBack').addEventListener('click', () => { shelf = shelf; libView = 'lib'; renderLibrary(); });
   const top = $('shTop'); top.textContent = shelfTop ? 'top 3 only \u2713' : 'top 3 only';
@@ -800,17 +774,11 @@ async function renderShelf() {
     let yr = 0;
     for (const e of rows) {
       if (e.y !== yr) { yr = e.y; const h = document.createElement('div'); h.className = 'lbl yr'; h.textContent = 'IFCOMP ' + yr; list.append(h); }
-      const b = document.createElement('button'); b.className = 'srow';
+      const b = document.createElement('a'); b.className = 'srow';
+      b.href = 'https://ifdb.org/viewgame?id=' + e.id; b.target = '_blank'; b.rel = 'noopener';
       b.innerHTML = '<span class="t"></span><span class="meta"></span>';
       b.querySelector('.t').textContent = (e.p <= 3 ? ['\u2460', '\u2461', '\u2462'][e.p - 1] + ' ' : '') + e.t;
-      b.querySelector('.meta').textContent = e.a + ' \u00b7 ' + e.s + ' \u00b7 #' + e.p;
-      b.addEventListener('click', async () => {
-        if (b.dataset.busy) return; b.dataset.busy = 1;
-        const m = b.querySelector('.meta'), was = m.textContent; m.textContent = 'downloading\u2026';
-        try { const g = await fetchIfdbGame(e); if (g) { libView = 'lib'; start(g); } else m.textContent = 'not a format Lamplit can play'; }
-        catch (err) { m.textContent = 'couldn\u2019t download: ' + err.message; setTimeout(() => { m.textContent = was; delete b.dataset.busy; }, 4000); return; }
-        delete b.dataset.busy;
-      });
+      b.querySelector('.meta').textContent = e.a + ' \u00b7 ' + e.s + ' \u00b7 #' + e.p + ' \u00b7 opens IFDB \u2197';
       list.append(b);
     }
     if (!rows.length) { const n = document.createElement('p'); n.className = 'note'; n.textContent = 'Nothing matches.'; list.append(n); }
@@ -860,7 +828,7 @@ async function renderLibrary() {
   }
   if (!games.length) {
     const e = document.createElement('div'); e.className = 'empty';
-    e.innerHTML = 'No games yet. Tap <b>+ add</b> to pick a story file from your phone, or find one among the IFComp games below.';
+    e.innerHTML = 'No games yet. Tap <b>+ add</b> to pick a story file from your phone, or browse the IFComp list below to find one to download.';
     list.append(e);
   }
   for (const g of games) {
@@ -881,7 +849,7 @@ async function renderLibrary() {
     rm.style.marginLeft = 'auto'; acts.append(rm);
     row.append(open, acts); list.append(row);
   }
-  const sh = document.createElement('button'); sh.className = 'btn'; sh.style.marginTop = '18px'; sh.textContent = 'browse IFComp games \u2192';
+  const sh = document.createElement('button'); sh.className = 'btn'; sh.style.marginTop = '18px'; sh.textContent = 'find IFComp games \u2192';
   sh.addEventListener('click', () => { libView = 'ifcomp'; renderShelf(); }); list.append(sh);
 }
 const kb = (n) => n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.round(n / 1024) + ' KB';
@@ -899,6 +867,7 @@ function openMenu() {
     ['Save', '', () => cmd('save')],
     ['Restore', '', () => cmd('restore')],
     ['Restart', '', () => current && start(current)],
+    ['Help', '', () => openHelp()],
     ['Fullscreen', document.fullscreenElement ? 'on' : (fsRefused ? 'not allowed here' : 'off'), () => toggleFullscreen(), true],
     ['Theme', themeName(), () => openThemes(), true]
   ];
@@ -920,6 +889,23 @@ async function toggleFullscreen() {
   setTimeout(openMenu, 250);
 }
 document.addEventListener('fullscreenchange', () => { fit(); if (!$('sheet').hidden) openMenu(); });
+function openHelp() {
+  const pan = $('pan'); pan.textContent = '';
+  const d = document.createElement('div'); d.className = 'help';
+  d.innerHTML = '<h3>Reading &amp; scrolling</h3>' +
+    '<p><b>Swipe</b> up or down on the command line or the word bar to scroll the story. The keyboard stays open.</p>' +
+    '<p><b>Type</b> <code>.</code> and the story scrolls down half a page; <code>,</code> scrolls back up. Handy when your thumbs are on the keyboard.</p>' +
+    '<p>The thin <b>line above the command line</b> shows how much of the new text you have read. It disappears at the end.</p>' +
+    '<p>New text stops at its first line, so you can start reading at the top. Scroll down to read on.</p>' +
+    '<h3>The top bar</h3>' +
+    '<p>It hides while you read. <b>Scroll up</b> or <b>tap the top edge</b> of the story to bring it back: <b>\u2039</b> returns to the library, <b>\u22ef</b> opens this menu. When the story is short enough that it can\u2019t scroll, the bar simply stays.</p>' +
+    '<h3>Commands</h3>' +
+    '<p><b>Tap a word</b> in the story to add it to your command. The row above the keyboard suggests words the game knows; tap one to complete it.</p>' +
+    '<h3>Adding games</h3>' +
+    '<p>Download a story file (.z5, .zblorb, .ulx, .gblorb, .t3, .gam \u2026) from <b>ifdb.org</b> or the IF Archive, then tap <b>+ add</b> in the library.</p>';
+  const ok = document.createElement('button'); ok.className = 'it'; ok.textContent = 'Close'; ok.addEventListener('click', closeMenu);
+  pan.append(d, ok); $('sheet').hidden = false;
+}
 function closeMenu() { $('sheet').hidden = true; showBar(1500); }
 function cmd(text) {
   if (!player || !player.inputReq || player.inputReq.type !== 'line' || player.promptMode) return;
@@ -1005,7 +991,7 @@ function fit() {
   const typing = document.activeElement && document.activeElement.tagName === 'INPUT';
   if (!typing || !fullH) fullH = typing ? Math.max(fullH, h) : h;
   document.documentElement.style.setProperty('--vh', Math.round(h) + 'px');
-  if (player && !$('play').hidden) requestAnimationFrame(() => player.reanchor());
+  if (player && !$('play').hidden) requestAnimationFrame(() => { player.reanchor(); player.updateMore(); });
 }
 if (window.visualViewport) window.visualViewport.addEventListener('resize', fit);
 window.addEventListener('resize', fit);
