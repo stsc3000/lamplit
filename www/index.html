@@ -10,11 +10,16 @@
 <link rel="manifest" href="manifest.json">
 <meta name="claude:search" content="A mobile web player for interactive fiction and text adventures that runs Z-code, Glulx, TADS, Hugo and ADRIFT games in the browser. You keep a library of story files on your phone, play by typing commands with game-aware autocomplete and tap-to-insert words, and save and restore games. Minimal paper-like reading layout with a typewriter prompt, similar to Frotz, Parchment or Fabularium.">
 <link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400&family=Courier+Prime:wght@400;700&display=swap" rel="stylesheet">
+<script>
+// the chosen theme before the first paint, so the page doesn't flash in another one (see themeId in app.js)
+(() => { let t; try { t = JSON.parse(localStorage.getItem('lamplit-prefs') || '{}').theme; } catch (e) {}
+  t = { light: 'vellum', dark: 'lantern' }[t] || t || 'vellum'; if (t !== 'auto') document.documentElement.classList.add('th-' + t); })();
+</script>
 <style>
 :root{color-scheme:light dark;
---bg:light-dark(#F3F1EC,#1A1611);--ink:light-dark(#1F1D1A,#ECE2CC);--mu:light-dark(#64605A,#A69A84);--ac:light-dark(#2F5D50,#E3A84E);
+--bg:light-dark(#F3F1EC,#1A1611);--ink:light-dark(#1F1D1A,#ECE2CC);--mu:light-dark(#64605A,#A69A84);--ac:light-dark(#B04A00,#E3A84E);
 --faint:light-dark(#ABA699,#5E5445);--rule:light-dark(#CBC6BB,#3B332A);--sep:light-dark(#DCD8CF,#302922);--ghost:light-dark(#6E6B63,#8A8072);
---halo:light-dark(rgba(47,93,80,.18),rgba(227,168,78,.24));--card:light-dark(#FBFAF7,#221D17);
+--halo:light-dark(rgba(176,74,0,.18),rgba(227,168,78,.24));--card:light-dark(#FBFAF7,#221D17);
 --story:Newsreader,Georgia,serif;--ui:"Courier Prime",ui-monospace,Menlo,monospace;--size:19px;--lh:1.58;--glow:none;
 /* --tz: text size setting; the column grows with it, so lines stay at about 68 characters */
 --tz:1;--col:calc(544px*var(--tz) + 48px)}
@@ -22,7 +27,7 @@
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 :root.t-light{color-scheme:light}:root.t-dark{color-scheme:dark}
 :root.th-lamplight{color-scheme:light;--bg:#F4EFE4;--ink:#1E1A15;--mu:#6E665B;--ac:#8A4F0F;--faint:#A89C88;--rule:#CFC4B1;--sep:#DCD2C0;--ghost:#72695C;--halo:rgba(138,79,15,.18);--card:#FAF6EE;--story:Literata,Georgia,serif;--ui:'IBM Plex Mono',ui-monospace,Menlo,monospace;--size:18px;--lh:1.62;--glow:none}
-:root.th-vellum{color-scheme:light;--bg:#F3F1EC;--ink:#1F1D1A;--mu:#64605A;--ac:#2F5D50;--faint:#ABA699;--rule:#CBC6BB;--sep:#DCD8CF;--ghost:#6E6B63;--halo:rgba(47,93,80,.18);--card:#FBFAF7;--story:Newsreader,Georgia,serif;--ui:'Courier Prime',ui-monospace,Menlo,monospace;--size:19px;--lh:1.58;--glow:none}
+:root.th-vellum{color-scheme:light;--bg:#F3F1EC;--ink:#1F1D1A;--mu:#64605A;--ac:#B04A00;--faint:#ABA699;--rule:#CBC6BB;--sep:#DCD8CF;--ghost:#6E6B63;--halo:rgba(176,74,0,.18);--card:#FBFAF7;--story:Newsreader,Georgia,serif;--ui:'Courier Prime',ui-monospace,Menlo,monospace;--size:19px;--lh:1.58;--glow:none}
 :root.th-lantern{color-scheme:dark;--bg:#1A1611;--ink:#ECE2CC;--mu:#A69A84;--ac:#E3A84E;--faint:#5E5445;--rule:#3B332A;--sep:#302922;--ghost:#8A8072;--halo:rgba(227,168,78,.24);--card:#221D17;--story:Literata,Georgia,serif;--ui:'IBM Plex Mono',ui-monospace,Menlo,monospace;--size:18px;--lh:1.64;--glow:none}
 :root.th-phosphor{color-scheme:dark;--bg:#0B110C;--ink:#8EF29B;--mu:#5A9C64;--ac:#C9FFB8;--faint:#2F5A36;--rule:#284A2E;--sep:#1F3826;--ghost:#4E8A58;--halo:rgba(142,242,155,.22);--card:#111A13;--story:'IBM Plex Mono',ui-monospace,Menlo,monospace;--ui:'IBM Plex Mono',ui-monospace,Menlo,monospace;--size:16px;--lh:1.6;--glow:0 0 4px rgba(142,242,155,.28)}
 :root.th-amber{color-scheme:dark;--bg:#140D05;--ink:#FFB547;--mu:#B07D33;--ac:#FFD995;--faint:#5A3E17;--rule:#44301A;--sep:#33240F;--ghost:#A2732F;--halo:rgba(255,181,71,.22);--card:#1D140A;--story:'IBM Plex Mono',ui-monospace,Menlo,monospace;--ui:'IBM Plex Mono',ui-monospace,Menlo,monospace;--size:16px;--lh:1.6;--glow:0 0 4px rgba(255,181,71,.24)}
@@ -63,7 +68,12 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(-
 .row>button:first-child{flex:1;text-align:left;border:0;background:none;padding:12px 0;cursor:pointer}
 .row .t{display:block;font:20px/1.3 var(--story)}
 .empty{font:17px/1.55 var(--story);color:var(--mu);padding:18px 0}
-.empty b{color:var(--ink);font-weight:600}
+.sect[hidden]{display:none}
+.hello{padding:clamp(28px,8vh,72px) 0 20px}
+.hello h1{font:600 40px/1.1 var(--story);letter-spacing:-.01em;margin:0 0 12px;text-wrap:balance}
+.hello p{font:19px/1.5 var(--story);color:var(--mu);margin:0 0 20px;text-wrap:pretty}
+.hello .big{font:600 28px/1.2 var(--story);color:var(--ac);min-height:52px;padding:0;border:0;background:none;cursor:pointer}
+.hello .big:active{opacity:.6}
 .note:empty{display:none}
 .btn{display:inline-flex;align-items:center;height:40px;padding:0;border:0;background:none;color:var(--ac);font:15px var(--ui);cursor:pointer;white-space:nowrap;-webkit-tap-highlight-color:transparent}
 .btn:active{opacity:.6}
@@ -103,7 +113,7 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(-
   <div class="bar"><div class="wm" style="flex:1;padding-left:14px">lamplit</div><button class="btn" id="addBtn" style="margin-right:6px">+ add</button><button class="ic" id="libMenuBtn" aria-label="Menu"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></button><input type="file" id="file" hidden accept=".z1,.z2,.z3,.z4,.z5,.z6,.z7,.z8,.zblorb,.zlb,.ulx,.gblorb,.glb,.blb,.blorb,.gam,.t3,.hex,.taf,.zip"></div>
   <div class="scroll">
     <div id="cont"></div>
-    <div class="sect"><div class="lbl" style="font-size:11px">ALL GAMES</div></div>
+    <div class="sect"><div class="lbl" id="allLbl" style="font-size:11px">ALL GAMES</div><button class="btn" id="findBtn">find games →</button></div>
     <div id="list"></div>
     <p class="note" id="libnote"></p>
   </div>

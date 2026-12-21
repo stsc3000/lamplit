@@ -83,7 +83,7 @@ function archived(url) {
 }
 // made with a system whose story files run here, whatever the download is labelled as
 const PARSER = /^(inform|tads|hugo|adrift|zil|dialog)/i;
-// our own picks, shown first under "good first games", in this order
+// our own picks, shown first under "good first games" and on the empty library, in this order
 const PICKS = ['qzftg3j8nh5f34i2' /* 9:05 */, 'j0sata4yi32bi2xj' /* The Bat */, 'z9mk3i7w95wtdqnz' /* So, You've Never Played a Text Adventure Before, Huh? */];
 function entry(g, comp) {
   // links to the game itself that can run here; bit 0 of attrs marks a game file, compression a packed one
@@ -103,7 +103,7 @@ function entry(g, comp) {
   if (tagged(/\bbeginners?\b(?!.*comp)/i) && e.n >= 5) e.b = 1; // players' own "good for beginners" and the like
   if (PICKS.includes(g.id)) e.b = 1 + PICKS.length - PICKS.indexOf(g.id);
   if (tagged(/^(sexual content|explicit sex|sex|aif|adult|pornograph\w*|erotica?)$/i)) e.x = 1;
-  const lang = (g.language || 'en').toLowerCase().split(/[-_, ]/)[0]; if (lang !== 'en') e.l = lang;
+  const lang = (g.language || 'en').toLowerCase().split(/[-_, ]/)[0]; if (!/^en(glish)?$/.test(lang)) e.l = lang;
   if (comp) e.c = comp;
   if (g.genre) e.g = g.genre;
   const d = plain(g.desc); if (d) e.d = d;
@@ -181,4 +181,6 @@ for (const e of shelf) if (e.drop) { delete e.u; delete e.f; delete e.drop; }
 shelf = shelf.filter((e) => e.s && (e.u || e.c || e.n >= 10)); // some turned out not to be playable
 if (shelf.length < 2000) throw new Error('Only ' + shelf.length + ' games found: the database layout may have changed. Nothing written.');
 writeFileSync(OUT, '[\n' + shelf.map((e) => JSON.stringify(e)).join(',\n') + '\n]\n');
+// the picks on their own, so the empty library can show them without loading the whole list
+writeFileSync(new URL('picks.json', new URL('../www/games/', import.meta.url)), JSON.stringify(shelf.filter((e) => e.b > 1).sort((a, b) => b.b - a.b), null, 1) + '\n');
 console.log(shelf.length + ' games, ' + shelf.filter((e) => e.u).length + ' playable with one tap');

@@ -1,5 +1,6 @@
 // Lamplit: a minimal interactive fiction player on top of emglken.
 import { isZip, zipEntries, unzip, storyIn } from './unzip.js';
+import { LANGS, browserLang, lang, tr, num } from './i18n.js';
 const $ = (id) => document.getElementById(id);
 
 /* ---------------- storage (IndexedDB) ---------------- */
@@ -133,7 +134,7 @@ class Dialog {
 }
 
 /* ---------------- directions in the story ---------------- */
-const DIR_RE = /\b(north-east|north-west|south-east|south-west|northeast|northwest|southeast|southwest|north|south|east|west|upstairs|downstairs)\b/gi;
+const DIR_RE = /\b(north-east|north-west|south-east|south-west|northeast|northwest|southeast|southwest|north|south|east|west|upstairs|downstairs|nordosten|nordwesten|südosten|südwesten|norden|süden|osten|westen)\b/gi;
 function withDirections(text) {
   const f = document.createDocumentFragment(); let at = 0;
   for (const m of text.matchAll(DIR_RE)) {
@@ -200,7 +201,7 @@ class Player {
     if (this.dead) return;
     this.waiting = false;
     if (this.thaw && d.type !== 'error') return; // the opening of a game that is about to be replaced by its autosave
-    if (d.type === 'error') { this.thaw = null; this.endResume(); this.say('[Interpreter error: ' + d.message + ']'); return; }
+    if (d.type === 'error') { this.thaw = null; this.endResume(); this.say(tr('[Interpreter error: {0}]', d.message)); return; }
     if (d.type === 'pass') return;
     if (d.type === 'retry') { setTimeout(() => this.send({ type: 'refresh' }), 2000); return; }
     if (d.type !== 'update' || d.gen === this.gen) return;
@@ -292,7 +293,7 @@ class Player {
       // drop the intro: the story continues from the save
       $('inner').textContent = '';
       const n = document.createElement('p'); n.className = 'resumed';
-      n.textContent = 'Continued from \u201c' + r.name + '\u201d \u00b7 saved ' + ago(r.time);
+      n.textContent = tr('Continued from “{0}” · saved {1}', r.name, ago(r.time));
       $('inner').append(n);
       this.input.value = r.name; this.submit();
       return;
@@ -300,7 +301,7 @@ class Player {
     if (!q && !this.over) return; // a timed pause: wait for the game to ask for something
     if (!q || (q.type === 'char' ? ++r.keys > 30 : ++r.lines > 6)) {
       this.endResume();
-      this.say('[Could not restore \u201c' + r.name + '\u201d automatically. When the game takes commands, type RESTORE.]');
+      this.say(tr('[Could not restore “{0}” automatically. When the game takes commands, type RESTORE.]', r.name));
       return;
     }
     if (q.type === 'char') this.sendChar(' ');
@@ -455,7 +456,7 @@ class Player {
   }
   learn(text) {
     const n = this.turnNo;
-    for (const m of text.toLowerCase().matchAll(/[a-z][a-z'’-]*/g)) {
+    for (const m of text.toLowerCase().matchAll(/\p{L}[\p{L}'’-]*/gu)) {
       const w = m[0].replace(/[’']s$/, '').replace(/[’'-]+$/, '');
       if (w.length > 1 && !STOP.has(w)) this.seen.set(w, n);
     }
@@ -470,7 +471,7 @@ class Player {
     if (!g) { strip.hidden = true; menu.hidden = true; return; }
     const text = (n) => (g.lines[n] || []).map((r) => r.text).join('');
     const parts = text(0).trim().split(/\s{2,}/);
-    const locText = (parts[0] || '').toUpperCase().replace(/'/g, '\u2019');
+    const locText = (parts[0] || '').toUpperCase().replace(/'/g, '’');
     if (locText !== $('loc').textContent && this.turnNo > 0) showBar(2500);
     $('loc').textContent = locText;
     $('score').textContent = parts.slice(1).join('  ').replace(/\s+/g, ' ').replace(/Score:\s*/i, 'Score ').replace(/Moves:\s*/i, '· Moves ').replace(/Turns:\s*/i, '· Turns ');
@@ -547,8 +548,8 @@ class Player {
     this.over = true; this.touched = false; this.thaw = null; this.inputReq = null; this.charQueue = []; this.setTimer(0); clearTimeout(this.autoT);
     this.menuOn = false; $('menu').hidden = true; $('story').style.visibility = ''; this.endResume();
     this.setInputMode(); $('cmd').style.visibility = 'hidden';
-    this.say('[Sorry, this game has crashed. It uses something its interpreter can\u2019t handle.]');
-    const acts = document.createElement('div'), b = document.createElement('button'); acts.className = 'endacts'; b.className = 'btn'; b.textContent = 'library';
+    this.say(tr('[Sorry, this game has crashed. It uses something its interpreter can’t handle.]'));
+    const acts = document.createElement('div'), b = document.createElement('button'); acts.className = 'endacts'; b.className = 'btn'; b.textContent = tr('library');
     b.addEventListener('click', (e) => { e.stopPropagation(); leaveGame(); }); acts.append(b); $('inner').lastElementChild.append(acts);
   }
   say(text) {
@@ -559,15 +560,15 @@ class Player {
     this.inputReq = null; this.setInputMode();
     $('cmd').style.visibility = 'hidden'; this.input.blur();
     const game = current, t = this.beginTurn(), p = document.createElement('p'), acts = document.createElement('div');
-    p.textContent = '[The story has ended.]'; acts.className = 'endacts';
+    p.textContent = tr('[The story has ended.]'); acts.className = 'endacts';
     const add = (label, fn) => {
       const b = document.createElement('button'); b.className = 'btn'; b.textContent = label;
       b.addEventListener('click', (e) => { e.stopPropagation(); fn(); }); acts.append(b); return b;
     };
-    const first = add('play again', () => start(game)), lib = add('library', leaveGame);
+    const first = add(tr('play again'), () => start(game)), lib = add(tr('library'), leaveGame);
     t.append(p, acts); this.endTurn(t);
     if (DESKTOP.matches) first.focus({ preventScroll: true });
-    newestSave(game.id).then((s) => { if (s) lib.before(add('restore \u201c' + s.name + '\u201d', () => start(game, s))); }).catch(() => {});
+    newestSave(game.id).then((s) => { if (s) lib.before(add(tr('restore “{0}”', s.name), () => start(game, s))); }).catch(() => {});
   }
 
   /* ---- input ---- */
@@ -576,7 +577,7 @@ class Player {
     this.charMode = ch;
     $('sugg').style.visibility = r ? '' : 'hidden';
     $('tag').hidden = !this.promptMode;
-    this.input.placeholder = ch ? 'or type a key' : this.promptMode ? (this.promptMode.save ? 'name it' : 'which one?') : (this.turnNo <= 1 ? 'type, or tap a word' : '');
+    this.input.placeholder = ch ? tr('or type a key') : this.promptMode ? tr(this.promptMode.save ? 'name it' : 'which one?') : (this.turnNo <= 1 ? tr('type, or tap a word') : '');
     $('sugg')._k = null;
     this.paint();
   }
@@ -586,7 +587,7 @@ class Player {
     if (bar._k === k) return;
     bar._k = k; bar.textContent = '';
     for (const [label, val] of keys) {
-      const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.className = 'key';
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = tr(label); b.className = 'key';
       b.addEventListener('pointerdown', (e) => e.preventDefault());
       b.addEventListener('click', () => { if (!this.dragged) this.sendChar(val); });
       bar.append(b);
@@ -626,7 +627,7 @@ class Player {
     const done = (name) => this.send({ type: 'specialresponse', response: 'fileref_prompt', value: name ? { filename: this.dialog.work + '/' + name + ext } : null });
     if (!this.promptMode) {
       this.promptMode = { save, ext, resolve: done, names: [] };
-      $('tag').textContent = kind; $('tag').hidden = false;
+      $('tag').textContent = tr(kind); $('tag').hidden = false;
       all('files').then((fs) => {
         if (!this.promptMode) return;
         this.promptMode.names = fs.filter((f) => f.path.startsWith(this.dialog.work + '/') && f.path.endsWith(ext)).sort((a, b) => b.time - a.time).map((f) => f.path.slice(this.dialog.work.length + 1, -ext.length));
@@ -698,7 +699,7 @@ class Player {
     const typedB = document.createElement('span'); typedB.className = 'typed'; typedB.textContent = v.slice(i);
     this.mir.append(typedA, cur, typedB);
     if (ghost && i === v.length) {
-      const g = document.createElement('button'); g.type = 'button'; g.className = 'gh'; g.textContent = ghost; g.setAttribute('aria-label', 'Complete: ' + s[0]);
+      const g = document.createElement('button'); g.type = 'button'; g.className = 'gh'; g.textContent = ghost; g.setAttribute('aria-label', tr('Complete: {0}', s[0]));
       g.addEventListener('pointerdown', (e) => e.preventDefault());
       g.addEventListener('click', () => { if (!this.dragged) this.accept1(s[0]); });
       this.mir.append(g);
@@ -735,7 +736,7 @@ class Player {
     const r = document.caretRangeFromPoint ? document.caretRangeFromPoint(e.clientX, e.clientY) : null;
     if (!r || r.startContainer.nodeType !== 3) return;
     const t = r.startContainer.data; let a = r.startOffset, b = a;
-    const isW = (c) => /[A-Za-z'’-]/.test(c);
+    const isW = (c) => /[\p{L}'’-]/u.test(c);
     while (a > 0 && isW(t[a - 1])) a--;
     while (b < t.length && isW(t[b])) b++;
     const word = t.slice(a, b).replace(/[’']s$/, '').replace(/^[’'-]+|[’'-]+$/g, '').toLowerCase();
@@ -874,7 +875,7 @@ function hideBar() {
 let player = null, current = null;
 
 // resume: { auto: true } for the autosave, a named save, or nothing for a new game
-const NO_THAW = '[Lamplit can\u2019t reopen your exact place, probably because it has been updated.]';
+const NO_THAW = tr('[Lamplit can’t reopen your exact place, probably because it has been updated.]');
 async function start(game, resume, note) {
   const before = player;
   if (before) await before.autosave();
@@ -890,6 +891,7 @@ async function start(game, resume, note) {
   $('lib').hidden = true; $('play').hidden = false; $('cmd').style.visibility = '';
   // a history entry of its own, so the browser's or phone's Back leads to the library
   if (!(history.state && history.state.play)) history.pushState({ play: true }, '');
+  $('story').lang = game.lang || ''; // the menus may be in another language than the story
   $('loc').textContent = game.title.toUpperCase(); $('score').textContent = '';
   $('inner').textContent = ''; $('gridx').hidden = true; $('menu').hidden = true; $('story').style.visibility = '';
   showBar(3500);
@@ -912,7 +914,7 @@ async function start(game, resume, note) {
     if (AUTOSAVE.has(game.format)) { pl.vm = vm; vm.lamplitIdle = () => { if (!pl.dead) pl.idle(); }; }
     vm.start({ arguments: ['/story/' + game.file], Dialog: dialog, GlkOte: player });
   } catch (e) {
-    pl.thaw = null; pl.endResume(); pl.say('[Could not start the interpreter: ' + (e && e.message || e) + ']');
+    pl.thaw = null; pl.endResume(); pl.say(tr('[Could not start the interpreter: {0}]', e && e.message || e));
   }
 }
 
@@ -933,18 +935,18 @@ function ifSaved(question, go, label) {
   const pan = $('pan'); pan.textContent = '';
   const q = document.createElement('p'); q.className = 'ask'; q.textContent = question; pan.append(q);
   const add = (text, fn) => { const b = document.createElement('button'); b.className = 'it'; b.textContent = text; b.addEventListener('click', () => { closeMenu(); fn(); }); pan.append(b); };
-  if (player.inputReq && player.inputReq.type === 'line' && !player.promptMode) add('Save first', () => cmd('save'));
+  if (player.inputReq && player.inputReq.type === 'line' && !player.promptMode) add(tr('Save first'), () => cmd('save'));
   add(label, () => { player.unsaved = 0; go(); });
-  add('Keep playing', () => {});
+  add(tr('Keep playing'), () => {});
   openSheet();
 }
-function leaveGame() { if (history.state && history.state.play) history.back(); else ifSaved(LEAVE_Q, backToLibrary, 'Leave without saving'); }
-const LEAVE_Q = 'Your latest progress isn\u2019t saved.';
+function leaveGame() { if (history.state && history.state.play) history.back(); else ifSaved(LEAVE_Q, backToLibrary, tr('Leave without saving')); }
+const LEAVE_Q = tr('Your latest progress isn’t saved.');
 window.addEventListener('popstate', () => {
   if ($('play').hidden || (history.state && history.state.play)) return;
   const stay = () => history.pushState({ play: true }, '');
   if (!$('sheet').hidden) { stay(); closeMenu(); return; } // Back closes an open menu first
-  if (player && player.unsaved >= 5 && !player.autoOK) { stay(); ifSaved(LEAVE_Q, leaveGame, 'Leave without saving'); return; }
+  if (player && player.unsaved >= 5 && !player.autoOK) { stay(); ifSaved(LEAVE_Q, leaveGame, tr('Leave without saving')); return; }
   backToLibrary();
 });
 
@@ -958,13 +960,14 @@ async function addFile(file, info = {}) {
   let b = new Uint8Array(await file.arrayBuffer()), name = file.name;
   if (isZip(b)) {
     const e = await Promise.resolve().then(() => storyIn(zipEntries(b), info.story)).catch(() => null);
-    if (!e) { alertNote('There is no story file in that zip that this player knows.'); return null; }
+    if (!e) { alertNote(tr('There is no story file in that zip that this player knows.')); return null; }
     b = await unzip(b, e); name = e.name.split('/').pop();
   }
   const format = sniff(name, b);
-  if (!format) { alertNote('That file isn’t a story format this player knows.'); return null; }
+  if (!format) { alertNote(tr('That file isn’t a story format this player knows.')); return null; }
   const game = { id: 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), title: info.title || prettyTitle(name), file: name.replace(/[^\w.-]/g, '_'), format, size: b.length, added: Date.now(), lastPlayed: 0, data: b.buffer };
   if (info.ifdb) game.ifdb = info.ifdb;
+  if (info.lang) game.lang = info.lang;
   await put('games', game);
   try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch (e) {}
   return game;
@@ -974,20 +977,20 @@ function alertNote(t) { $('libnote').textContent = t; }
 
 /* ---------------- Find games: the list is built in (tools/build-shelf.mjs); a game is downloaded from the IF Archive when you tap play ---------------- */
 let shelf = null, shelfOpen = null, shelfY = 0, shelfRows = 60, download = null;
-const find = { q: '', show: 'all', best: true, lang: 'en', year: 0, pick: null }; // what the page is showing
-const FILTERS = [['all', 'all games'], ['first', 'good first games'], ['short', 'under 2 hours'], ['ifcomp', 'IFComp']];
+const find = { q: '', show: 'all', best: true, lang: lang === 'en' ? 'en' : 'mine', year: 0, pick: null }; // what the page is showing
+const FILTERS = [['all', 'all games'], ['first', 'good first games'], ...(lang === 'en' ? [] : [['own', 'in my language']]), ['short', 'under 2 hours'], ['ifcomp', 'IFComp']];
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
-const ordinal = (n) => n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+const ordinal = (n) => lang === 'de' ? n + '. Platz' : n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
 function playTime(m) {
-  if (m < 55) return 'about ' + Math.max(5, Math.round(m / 5) * 5) + ' minutes';
+  if (m < 55) return tr('about {0} minutes', Math.max(5, Math.round(m / 5) * 5));
   const h = Math.round(m / 30) / 2;
-  return 'about ' + (Math.floor(h) || '') + (h % 1 ? '½' : '') + (h > 1 ? ' hours' : ' hour');
+  return tr(h > 1 ? 'about {0} hours' : 'about {0} hour', (Math.floor(h) || '') + (h % 1 ? '½' : ''));
 }
 // a game with a handful of votes shouldn't beat one with hundreds: start everyone off with ten average ones
 const rank = (e) => e.n ? (e.r * e.n + 32) / (e.n + 10) : 0;
-const fold = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f'\u2019]/g, '');
-const inComp = (e) => e.c[1] === 1 ? 'won IFComp ' + e.c[0] : e.c[1] ? ordinal(e.c[1]) + ' in IFComp ' + e.c[0] : 'IFComp ' + e.c[0];
-function langName(l) { try { return new Intl.DisplayNames(['en'], { type: 'language' }).of(l); } catch (e) { return l; } }
+const fold = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f'’]/g, '');
+const inComp = (e) => e.c[1] === 1 ? tr('won IFComp {0}', e.c[0]) : e.c[1] ? tr('{0} in IFComp {1}', ordinal(e.c[1]), e.c[0]) : 'IFComp ' + e.c[0];
+function langName(l) { try { return new Intl.DisplayNames([lang], { type: 'language' }).of(l); } catch (e) { return l; } }
 
 // gets the story file, unpacked if it comes in a zip
 async function fetchStory(e, signal, progress) {
@@ -997,73 +1000,56 @@ async function fetchStory(e, signal, progress) {
   const name = decodeURIComponent(new URL(e.u).pathname.split('/').pop());
   return new File(parts, name);
 }
+const CREDIT_HTML = lang === 'en' ? 'Listings, blurbs, ratings and play times from <a href="https://ifdb.org" target="_blank" rel="noopener">IFDB</a> and its players, <a href="https://creativecommons.org/licenses/by/3.0/us/" target="_blank" rel="noopener">CC BY 3.0 US</a>, some shortened. Games come straight from the <a href="https://ifarchive.org" target="_blank" rel="noopener">IF Archive</a> and belong to their authors.' : tr('CREDIT_HTML');
 function stopDownload() { if (download) { download.abort(); download = null; } }
 function closeShelf() { stopDownload(); libView = 'lib'; renderLibrary(); }
 
-async function renderShelf() {
+// rows for games from the list: tap one to unfold it, then play. owned: games in the library by IFDB id; before: text ahead of the author
+function gameRows(owned, before = () => '') {
   const scroller = document.querySelector('#lib .scroll');
-  let owned = new Map();
-  try {
-    if (!shelf) { const r = await fetch('games/shelf.json'); if (!r.ok) throw new Error('status ' + r.status); shelf = await r.json(); for (const e of shelf) { e.key = fold(e.t); e.words = fold([e.t, e.a, e.y || '', e.s, e.g || ''].join(' ')); } }
-    owned = new Map((await all('games').catch(() => [])).filter((g) => g.ifdb).map((g) => [g.ifdb, g]));
-  } catch (e) { libView = 'lib'; await renderLibrary(); alertNote('The list of games couldn\u2019t be loaded. Check your connection and try again.'); return; }
-  if (libView !== 'find') return;
-  const cont = $('cont'), list = $('list'); cont.textContent = ''; list.textContent = ''; alertNote('');
-  document.querySelector('#lib .sect').hidden = true;
-  const head = el('div', 'shelfhead');
-  head.innerHTML = '<div class="acts"><button class="btn" id="shBack">\u2190 library</button><button class="btn" id="shPick" style="margin-left:auto">surprise me</button></div><h1>Find games</h1><p class="meta">Tap a game to read about it, then play it right here.</p>' +
-    '<input id="shQ" type="search" aria-label="Search games" placeholder="title, author, genre or year" autocomplete="off" enterkeyhint="search"><div class="chips" id="shShow" role="group" aria-label="Show"></div>' +
-    '<div class="sortrow"><span class="meta" id="shCount" role="status"></span><select id="shYear" aria-label="IFComp year"></select><select id="shSort" aria-label="Sort by"></select><select id="shLang" aria-label="Language"></select></div>';
-  cont.append(head);
-  $('shBack').addEventListener('click', closeShelf);
-  const q = $('shQ'); q.value = find.q;
-  for (const [id, label] of FILTERS) { const b = el('button', 'chip', label); b.dataset.id = id; $('shShow').append(b); }
-  const options = (sel, list) => { sel.textContent = ''; for (const [v, label] of list) { const o = el('option', '', label); o.value = v; sel.append(o); } };
-  options($('shYear'), [[0, 'all years'], ...[...new Set(shelf.filter((e) => e.c).map((e) => e.c[0]))].sort((a, b) => b - a).map((y) => [y, y])]);
-  options($('shLang'), [['en', 'English'], ['', 'any language'], ...[...new Set(shelf.map((e) => e.l).filter(Boolean))].map((l) => [l, langName(l)]).sort((a, b) => a[1].localeCompare(b[1]))]);
   let close = null; // folds up the open row
 
   const row = (e) => {
     const box = el('div', 'srow'), top = el('button'), left = el('span'), more = el('div', 'more');
-    left.append(el('span', 't', e.t), el('span', 'meta', [find.show === 'ifcomp' && !find.best && e.c && e.c[1] ? ordinal(e.c[1]) : '', e.a, e.y, owned.has(e.id) ? 'in your library' : !e.u && 'get it elsewhere'].filter(Boolean).join(' \u00b7 ')));
-    top.append(left); if (e.r) { const m = el('span', 'meta', e.r.toFixed(1) + ' / 5'); m.setAttribute('aria-label', 'rated ' + e.r.toFixed(1) + ' out of 5'); top.append(m); }
+    left.append(el('span', 't', e.t), el('span', 'meta', [before(e), e.a, e.y, owned.has(e.id) ? tr('in your library') : !e.u && tr('get it elsewhere')].filter(Boolean).join(' \u00b7 ')));
+    top.append(left); if (e.r) { const m = el('span', 'meta', num(e.r, 1) + ' / 5'); m.setAttribute('aria-label', tr('rated {0} out of 5', num(e.r, 1))); top.append(m); }
     box.append(top); top.setAttribute('aria-expanded', 'false');
     const link = (text, cls) => { const a = el('a', 'btn ' + cls, text); a.href = 'https://ifdb.org/viewgame?id=' + e.id; a.target = '_blank'; a.rel = 'noopener'; return a; };
     const offer = (problem) => {
       more.textContent = '';
-      if (e.d) more.append(el('p', 'blurb', e.d));
-      more.append(el('div', 'meta', [e.c && inComp(e), e.n && e.n + (e.n === 1 ? ' rating' : ' ratings'), e.m && playTime(e.m), e.g, e.l && langName(e.l), e.x && 'sexual content'].filter(Boolean).join(' \u00b7 ')));
+      if (e.d) { const p = el('p', 'blurb', e.d); p.lang = e.l ? '' : 'en'; more.append(p); }
+      more.append(el('div', 'meta', [e.c && inComp(e), e.n && (e.n === 1 ? tr('1 rating') : tr('{0} ratings', num(e.n))), e.m && playTime(e.m), e.g, e.l && langName(e.l), e.x && tr('sexual content')].filter(Boolean).join(' \u00b7 ')));
       if (problem) { const p = el('p', 'note', problem); p.setAttribute('role', 'alert'); more.append(p); }
       const acts = el('div', 'acts'), mine = owned.get(e.id);
       if (mine || e.u) {
-        const b = el('button', 'btn pri', mine && mine.lastPlayed ? 'continue' : problem ? 'try again' : 'play');
+        const b = el('button', 'btn pri', tr(mine && mine.lastPlayed ? 'continue' : problem ? 'try again' : 'play'));
         b.addEventListener('click', async () => { if (mine) { shelfY = scroller.scrollTop; start(mine, await resumeOf(mine.id)); } else load(); });
-        acts.append(b, link('reviews on IFDB \u2197', 'quiet'));
+        acts.append(b, link(tr('reviews on IFDB ↗'), 'quiet'));
       } else {
-        more.append(el('p', 'note', 'lamplit can\u2019t fetch this one for you. Its IFDB page says where to get it; once you have the file, add it in the library.'));
-        acts.append(link('get it via IFDB \u2197', ''));
+        more.append(el('p', 'note', tr('lamplit can’t fetch this one for you. Its IFDB page says where to get it; once you have the file, add it in the library.')));
+        acts.append(link(tr('get it via IFDB ↗'), ''));
       }
       more.append(acts);
     };
     const load = async () => {
       stopDownload();
       const mine = download = new AbortController();
-      const acts = more.querySelector('.acts'), bar = el('div', 'fetch'), fill = el('i'), line = el('div', 'acts'), stop = el('button', 'btn quiet', 'cancel');
+      const acts = more.querySelector('.acts'), bar = el('div', 'fetch'), fill = el('i'), line = el('div', 'acts'), stop = el('button', 'btn quiet', tr('cancel'));
       more.querySelectorAll('.note').forEach((n) => n.remove());
-      const say = el('span', 'meta', 'fetching from the IF Archive \u2026'); say.setAttribute('role', 'status');
+      const say = el('span', 'meta', tr('fetching from the IF Archive …')); say.setAttribute('role', 'status');
       bar.append(fill); line.append(say, stop); acts.replaceWith(bar, line);
       stop.style.marginLeft = 'auto'; stop.addEventListener('click', () => { stopDownload(); offer(); });
       try {
         const file = await fetchStory(e, mine.signal, (f) => { fill.style.width = f * 100 + '%'; });
         if (mine.signal.aborted) return;
-        const game = await addFile(file, { title: e.t, ifdb: e.id, story: e.f });
+        const game = await addFile(file, { title: e.t, ifdb: e.id, story: e.f, lang: e.l || 'en' });
         if (mine.signal.aborted) { if (game) await del('games', game.id); return; }
         download = null;
-        if (!game) { offer('This download holds no story file that lamplit can play.'); return; }
+        if (!game) { offer(tr('This download holds no story file that lamplit can play.')); return; }
         shelfY = scroller.scrollTop; start(game);
       } catch (err) {
         if (mine.signal.aborted) return;
-        download = null; offer(navigator.onLine ? 'The download didn\u2019t work. The IF Archive may be busy, or the file may have moved.' : 'You seem to be offline.');
+        download = null; offer(navigator.onLine ? tr('The download didn’t work. The IF Archive may be busy, or the file may have moved.') : tr('You seem to be offline.'));
       }
     };
     const unfold = () => {
@@ -1079,53 +1065,80 @@ async function renderShelf() {
     if (shelfOpen === e.id) unfold();
     return box;
   };
+  return { row, forget: () => { close = null; } };
+}
+const ownedGames = async () => new Map((await all('games').catch(() => [])).filter((g) => g.ifdb).map((g) => [g.ifdb, g]));
+function openShelf() { stopDownload(); libView = 'find'; shelfY = 0; shelfOpen = null; renderShelf(); }
+
+async function renderShelf() {
+  const scroller = document.querySelector('#lib .scroll');
+  let owned = new Map();
+  try {
+    if (!shelf) { const r = await fetch('games/shelf.json'); if (!r.ok) throw new Error('status ' + r.status); shelf = await r.json(); for (const e of shelf) { e.key = fold(e.t); e.words = fold([e.t, e.a, e.y || '', e.s, e.g || ''].join(' ')); } }
+    owned = await ownedGames();
+  } catch (e) { libView = 'lib'; await renderLibrary(); alertNote(tr('The list of games couldn’t be loaded. Check your connection and try again.')); return; }
+  if (libView !== 'find') return;
+  const cont = $('cont'), list = $('list'); cont.textContent = ''; list.textContent = ''; alertNote('');
+  document.querySelector('#lib .sect').hidden = true;
+  const head = el('div', 'shelfhead');
+  head.innerHTML = '<div class="acts"><button class="btn" id="shBack">' + tr('← library') + '</button><button class="btn" id="shPick" style="margin-left:auto">' + tr('surprise me') + '</button></div><h1>' + tr('Find games') + '</h1><p class="meta">' + tr('Tap a game to read about it, then play it right here.') + '</p>' +
+    '<input id="shQ" type="search" aria-label="' + tr('Search games') + '" placeholder="' + tr('title, author, genre or year') + '" autocomplete="off" enterkeyhint="search"><div class="chips" id="shShow" role="group" aria-label="' + tr('Show') + '"></div>' +
+    '<div class="sortrow"><span class="meta" id="shCount" role="status"></span><select id="shYear" aria-label="' + tr('IFComp year') + '"></select><select id="shSort" aria-label="' + tr('Sort by') + '"></select><select id="shLang" aria-label="' + tr('Language') + '"></select></div>';
+  cont.append(head);
+  $('shBack').addEventListener('click', closeShelf);
+  const q = $('shQ'); q.value = find.q;
+  for (const [id, label] of FILTERS) { const b = el('button', 'chip', tr(label)); b.dataset.id = id; $('shShow').append(b); }
+  const options = (sel, list) => { sel.textContent = ''; for (const [v, label] of list) { const o = el('option', '', label); o.value = v; sel.append(o); } };
+  options($('shYear'), [[0, tr('all years')], ...[...new Set(shelf.filter((e) => e.c).map((e) => e.c[0]))].sort((a, b) => b - a).map((y) => [y, y])]);
+  options($('shLang'), [...(lang === 'en' ? [] : [['mine', tr('English and mine')]]), ['en', tr('English')], ['', tr('any language')], ...[...new Set(shelf.map((e) => e.l).filter(Boolean))].map((l) => [l, langName(l)]).sort((a, b) => a[1].localeCompare(b[1]))]);
+  const rows = gameRows(owned, (e) => find.show === 'ifcomp' && !find.best && e.c && e.c[1] ? ordinal(e.c[1]) : ''), row = rows.row;
   const matches = () => {
     const words = fold(find.q).split(/\s+/).filter(Boolean), whole = words.join(' '), comp = find.show === 'ifcomp';
-    const list = shelf.filter((e) => (!find.lang || (e.l || 'en') === find.lang) && words.every((w) => e.words.includes(w)) &&
-      (find.show === 'all' || (find.show === 'first' && e.b) || (find.show === 'short' && e.m && e.m < 120) || (comp && e.c && (!find.year || e.c[0] === find.year))));
+    const list = shelf.filter((e) => (find.show === 'own' ? e.l === lang : !find.lang || (e.l || 'en') === find.lang || (find.lang === 'mine' && (!e.l || e.l === lang))) && words.every((w) => e.words.includes(w)) &&
+      (find.show === 'all' || find.show === 'own' || (find.show === 'first' && e.b) || (find.show === 'short' && e.m && e.m < 120) || (comp && e.c && (!find.year || e.c[0] === find.year))));
     const order = find.best ? (a, b) => (find.show === 'first' ? b.b - a.b : 0) || rank(b) - rank(a) : comp ? (a, b) => b.c[0] - a.c[0] || (a.c[1] || 999) - (b.c[1] || 999) : (a, b) => b.y - a.y || rank(b) - rank(a);
     // when searching, games whose title fits come before those where only the author or genre does
     const fit = (e) => !whole ? 0 : e.key === whole ? 3 : e.key.startsWith(whole) ? 2 : e.key.includes(whole) ? 1 : 0;
     return list.sort((a, b) => fit(b) - fit(a) || order(a, b));
   };
   const draw = () => {
-    stopDownload(); list.textContent = ''; close = null;
+    stopDownload(); list.textContent = ''; rows.forget();
     const comp = find.show === 'ifcomp', picked = find.pick && shelf.find((e) => e.id === find.pick);
     for (const b of $('shShow').children) b.setAttribute('aria-pressed', !picked && b.dataset.id === find.show);
-    options($('shSort'), [['best', 'best rated'], ['new', comp ? 'by placing' : 'newest']]);
+    options($('shSort'), [['best', tr('best rated')], ['new', tr(comp ? 'by placing' : 'newest')]]);
     $('shSort').value = find.best ? 'best' : 'new'; $('shLang').value = find.lang; $('shYear').value = find.year;
     $('shYear').parentNode.classList.toggle('three', comp && !picked);
-    $('shYear').hidden = !comp || !!picked; $('shSort').hidden = $('shLang').hidden = !!picked;
+    $('shYear').hidden = !comp || !!picked; $('shSort').hidden = $('shLang').hidden = !!picked; if (find.show === 'own') $('shLang').hidden = true;
     if (picked) {
-      $('shCount').textContent = 'How about this one?';
+      $('shCount').textContent = tr('How about this one?');
       shelfOpen = picked.id; list.append(row(picked));
-      const acts = el('div', 'acts'), again = el('button', 'btn', 'another one'), back = el('button', 'btn quiet', 'back to the list');
+      const acts = el('div', 'acts'), again = el('button', 'btn', tr('another one')), back = el('button', 'btn quiet', tr('back to the list'));
       again.addEventListener('click', () => { surprise(); $('shAgain').focus({ preventScroll: true }); }); again.id = 'shAgain'; back.addEventListener('click', () => { find.pick = null; fresh(); });
       acts.append(again, back); list.append(acts);
     } else {
-      const rows = matches(), end = el('div'); let shown = 0, yr = 0;
-      $('shCount').textContent = rows.length.toLocaleString('en') + (rows.length === 1 ? ' game' : ' games');
-      const hint = { first: 'Our favourites first, then games that players on IFDB recommend to beginners.', short: 'Only games whose length players have noted.', ifcomp: 'IFComp is a yearly contest for short text games, since 1995. The public votes for the winner. Missing places are mostly browser games, which lamplit can\u2019t run.' }[find.show];
+      const found = matches(), end = el('div'); let shown = 0, yr = 0;
+      $('shCount').textContent = found.length === 1 ? tr('1 game') : tr('{0} games', num(found.length));
+      const hint = { first: tr('Our favourites first, then games that players on IFDB recommend to beginners.'), short: tr('Only games whose length players have noted.'), ifcomp: tr('IFComp is a yearly contest for short text games, since 1995. The public votes for the winner. Missing places are mostly browser games, which lamplit can’t run.') }[find.show];
       if (hint) list.append(el('p', 'note hint', hint));
       list.append(end);
       const more = () => {
         end.textContent = '';
-        for (const e of rows.slice(shown, shelfRows)) {
+        for (const e of found.slice(shown, shelfRows)) {
           if (comp && !find.best && !find.q && e.c[0] !== yr) { yr = e.c[0]; end.before(el('div', 'lbl yr', 'IFCOMP ' + yr)); }
           end.before(row(e));
         }
-        shown = Math.min(rows.length, shelfRows);
-        if (rows.length > shown) { const b = el('button', 'btn', 'show more'); b.style.marginTop = '12px'; b.addEventListener('click', () => { shelfRows += 60; more(); }); end.append(b); }
+        shown = Math.min(found.length, shelfRows);
+        if (found.length > shown) { const b = el('button', 'btn', tr('show more')); b.style.marginTop = '12px'; b.addEventListener('click', () => { shelfRows += 60; more(); }); end.append(b); }
       };
       more();
-      if (!rows.length) {
-        end.append(el('p', 'empty', 'Nothing found' + (find.q ? ' for \u201c' + find.q + '\u201d' : '') + '.'));
-        if (find.show !== 'all' || find.lang) { const b = el('button', 'btn', 'search all games in any language'); b.addEventListener('click', () => { find.show = 'all'; find.lang = ''; find.best = true; fresh(); }); end.append(b); }
-        else end.append(el('p', 'note', 'Browser games, such as those made with Twine, aren\u2019t listed because lamplit can\u2019t run them.'));
+      if (!found.length) {
+        end.append(el('p', 'empty', find.q ? tr('Nothing found for “{0}”.', find.q) : tr('Nothing found.')));
+        if (find.show !== 'all' || find.lang) { const b = el('button', 'btn', tr('search all games in any language')); b.addEventListener('click', () => { find.show = 'all'; find.lang = ''; find.best = true; fresh(); }); end.append(b); }
+        else end.append(el('p', 'note', tr('Browser games, such as those made with Twine, aren’t listed because lamplit can’t run them.')));
       }
     }
     const by = el('p', 'note');
-    by.innerHTML = 'Listings, blurbs, ratings and play times from <a href="https://ifdb.org" target="_blank" rel="noopener">IFDB</a> and its players, <a href="https://creativecommons.org/licenses/by/3.0/us/" target="_blank" rel="noopener">CC BY 3.0 US</a>, some shortened. Games come straight from the <a href="https://ifarchive.org" target="_blank" rel="noopener">IF Archive</a> and belong to their authors.';
+    by.innerHTML = CREDIT_HTML;
     list.append(by);
   };
   const fresh = () => { shelfRows = 60; shelfOpen = null; draw(); };
@@ -1153,7 +1166,7 @@ async function renderLibrary() {
   if (libView === 'find') return renderShelf();
   document.querySelector('#lib .sect').hidden = false;
   let games = [];
-  try { games = await all('games'); } catch (e) { alertNote(e && e.message === 'blocked' ? 'Lamplit is open in another tab. Close it and reload this page.' : 'Storage isn’t available in this browser view, so games can’t be kept.'); }
+  try { games = await all('games'); } catch (e) { alertNote(e && e.message === 'blocked' ? tr('Lamplit is open in another tab. Close it and reload this page.') : tr('Storage isn’t available in this browser view, so games can’t be kept.')); }
   games.sort((a, b) => (b.lastPlayed || b.added) - (a.lastPlayed || a.added));
   // saves per game: newest first, from the files the interpreter wrote under /usr/<game id>/
   const saves = {}, autos = {};
@@ -1165,7 +1178,7 @@ async function renderLibrary() {
     }
     for (const k in saves) saves[k].sort((a, b) => b.time - a.time);
   } catch (e) {}
-  const saveNote = (g) => { const l = saves[g.id]; return l ? ' · ' + (l.length > 1 ? l.length + ' saves, newest ' : 'saved ') + ago(l[0].time) : ''; };
+  const saveNote = (g) => { const l = saves[g.id]; return l ? ' · ' + (l.length > 1 ? tr('{0} saves, newest {1}', l.length, ago(l[0].time)) : tr('saved {0}', ago(l[0].time))) : ''; };
   const btn = (label, kind, fn, aria) => {
     const b = document.createElement('button'); b.className = 'btn' + (kind ? ' ' + kind : ''); b.textContent = label;
     if (aria) b.setAttribute('aria-label', aria); b.addEventListener('click', fn); return b;
@@ -1174,7 +1187,7 @@ async function renderLibrary() {
   const twice = (b, fn) => b.addEventListener('click', () => {
     if (b.dataset.sure) { fn(); return; }
     const label = b.textContent;
-    b.dataset.sure = '1'; b.textContent = 'sure?'; b.classList.add('warn');
+    b.dataset.sure = '1'; b.textContent = tr('sure?'); b.classList.add('warn');
     setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = label; b.classList.remove('warn'); } }, 3000);
   });
   // where "continue" leads: the autosave, or a named save if that is newer
@@ -1182,12 +1195,12 @@ async function renderLibrary() {
   // continue or play, plus "new" when there is something to continue
   const playActs = (g, acts) => {
     const sv = place(g);
-    if (sv) { const c = btn('continue', 'pri', () => start(g, sv), 'Continue ' + g.title); c.title = sv.auto ? 'Picks up where you left off' : 'Restores \u201c' + sv.name + '\u201d';
-      const fresh = btn('new game', '', () => {}, 'New game of ' + g.title), au = autos[g.id];
+    if (sv) { const c = btn(tr('continue'), 'pri', () => start(g, sv), tr('Continue {0}', g.title)); c.title = sv.auto ? tr('Picks up where you left off') : tr('Restores “{0}”', sv.name);
+      const fresh = btn(tr('new game'), '', () => {}, tr('New game of {0}', g.title)), au = autos[g.id];
       // starting over replaces the autosave, so ask if it holds play that isn't in a named save
       if (au && au.unsaved >= 5) twice(fresh, () => start(g)); else fresh.addEventListener('click', () => start(g));
       acts.append(c, fresh); }
-    else acts.append(btn(g.lastPlayed ? 'play' : 'start', 'pri', () => start(g), 'Play ' + g.title));
+    else acts.append(btn(tr(g.lastPlayed ? 'play' : 'start'), 'pri', () => start(g), tr('Play {0}', g.title)));
   };
   const cont = $('cont'), list = $('list');
   cont.textContent = ''; list.textContent = '';
@@ -1195,40 +1208,49 @@ async function renderLibrary() {
   if (recent) {
     const h = document.createElement('div'); h.className = 'cont';
     const sv = saves[recent.id];
-    h.innerHTML = '<div class="lbl" style="font-size:11px">LAST PLAYED</div><h1></h1><div class="meta"></div><div class="acts"></div>';
+    h.innerHTML = '<div class="lbl" style="font-size:11px">' + tr('LAST PLAYED') + '</div><h1></h1><div class="meta"></div><div class="acts"></div>';
     h.querySelector('h1').textContent = recent.title;
-    h.querySelector('.meta').textContent = FMT_LABEL[recent.format] + ' · played ' + ago(recent.lastPlayed) + saveNote(recent);
+    h.querySelector('.meta').textContent = FMT_LABEL[recent.format] + ' · ' + tr('played {0}', ago(recent.lastPlayed)) + saveNote(recent);
     playActs(recent, h.querySelector('.acts'));
     cont.append(h);
   }
-  if (!games.length) {
-    const e = document.createElement('div'); e.className = 'empty';
-    e.innerHTML = 'No games yet. Tap <b>find games</b> to pick from about 3,000 and play right away, or tap <b>+ add</b> to pick a story file from your device.';
-    list.append(e);
-  }
+  document.querySelector('#lib .sect').hidden = !games.length;
+  if (!games.length) { await renderWelcome(cont, list); return; }
   for (const g of games) {
     const row = document.createElement('div'); row.className = 'row';
     const open = document.createElement('button');
     open.innerHTML = '<span class="t"></span><span class="meta"></span>';
     open.querySelector('.t').textContent = g.title;
-    open.querySelector('.meta').textContent = FMT_LABEL[g.format] + ' · ' + kb(g.size) + (g.lastPlayed ? ' · played ' + ago(g.lastPlayed) : ' · not started') + saveNote(g);
+    open.querySelector('.meta').textContent = FMT_LABEL[g.format] + ' · ' + kb(g.size) + ' · ' + (g.lastPlayed ? tr('played {0}', ago(g.lastPlayed)) : tr('not started')) + saveNote(g);
     // with saves, tapping a game continues from the newest one; "new" starts over
     open.addEventListener('click', () => start(g, place(g)));
     const acts = document.createElement('div'); acts.className = 'acts';
     playActs(g, acts);
-    const rm = btn('remove', 'quiet', () => {}, 'Remove ' + g.title);
+    const rm = btn(tr('remove'), 'quiet', () => {}, tr('Remove {0}', g.title));
     twice(rm, async () => { await del('games', g.id); await del('sessions', g.id); await del('files', '/auto/' + g.id); renderLibrary(); });
     rm.style.marginLeft = 'auto'; acts.append(rm);
     row.append(open, acts); list.append(row);
   }
-  const sh = document.createElement('button'); sh.className = 'btn'; sh.style.marginTop = '18px'; sh.textContent = 'find games \u2192';
-  sh.addEventListener('click', () => { libView = 'find'; shelfY = 0; renderShelf(); }); list.append(sh);
 }
-const kb = (n) => n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.round(n / 1024) + ' KB';
+// no games yet: a title page with one big thing to do, and a few good first games to start right away
+async function renderWelcome(cont, list) {
+  const page = el('div', 'hello'), go = el('button', 'big', tr('find games →'));
+  page.append(el('h1', '', tr('Pick a story.')), el('p', '', tr('About 3,000 text adventures, free to play right here.')), go);
+  go.addEventListener('click', openShelf); cont.append(page);
+  const picks = el('div'), own = el('button', 'btn quiet', tr('or add a story file of your own'));
+  own.addEventListener('click', () => $('file').click()); list.append(picks, own);
+  try {
+    const r = await fetch('games/picks.json'); if (!r.ok) return;
+    const games = await r.json(); if (!picks.isConnected) return;
+    const rows = gameRows(new Map());
+    picks.append(el('div', 'lbl yr', tr('GOOD FIRST GAMES')), ...games.map(rows.row));
+  } catch (e) {} // offline: the page works without them
+}
+const kb = (n) => n > 1e6 ? num(n / 1e6, 1) + ' MB' : Math.round(n / 1024) + ' KB';
 function ago(t) {
   const s = (Date.now() - t) / 1000;
-  if (s < 90) return 'just now'; if (s < 3600) return Math.round(s / 60) + ' min ago'; if (s < 86400) return Math.round(s / 3600) + ' h ago';
-  return Math.round(s / 86400) + ' days ago';
+  if (s < 90) return tr('just now'); if (s < 3600) return tr('{0} min ago', Math.round(s / 60)); if (s < 86400) return tr('{0} h ago', Math.round(s / 3600));
+  const d = Math.round(s / 86400); return d === 1 ? tr('1 day ago') : tr('{0} days ago', d);
 }
 
 /* ---------------- menu sheet ---------------- */
@@ -1239,15 +1261,16 @@ function openMenu() {
     ['Undo', '', () => cmd('undo')],
     ['Save', '', () => cmd('save')],
     ['Restore', '', () => cmd('restore')],
-    ['Restart', '', () => current && ifSaved('Restart? Your latest progress isn\u2019t saved.', () => start(current), 'Restart without saving')]]),
+    ['Restart', '', () => current && ifSaved(tr('Restart? Your latest progress isn’t saved.'), () => start(current), tr('Restart without saving'))]]),
     ['Help', '', () => openHelp()],
     ['Fullscreen', document.fullscreenElement ? 'on' : (fsRefused ? 'not allowed here' : 'off'), () => toggleFullscreen(), true],
     ['Text size', textSize(), () => { prefs.size = SIZES[(SIZES.indexOf(textSize()) + 1) % 3]; savePrefs(); applySize(); openMenu(); }, true],
-    ['Theme', themeName(), () => openThemes(), true]
+    ['Theme', themeName(), () => openThemes(), true],
+    ['Language', prefs.lang ? LANGS[lang] : 'auto', () => openLanguages(), true]
   ];
   for (const [label, val, fn, stay] of items) {
     const b = document.createElement('button'); b.className = 'it' + (val ? ' on' : '');
-    b.append(label); if (val) { const s = document.createElement('span'); s.textContent = val; b.append(s); }
+    b.append(tr(label)); if (val) { const s = document.createElement('span'); s.textContent = tr(val); b.append(s); }
     b.addEventListener('click', () => { if (!stay) closeMenu(); fn(); });
     pan.append(b);
   }
@@ -1276,14 +1299,14 @@ document.addEventListener('fullscreenchange', () => { keyboardMode(); fit(); if 
 function openHelp() {
   const pan = $('pan'); pan.textContent = '';
   const d = document.createElement('div'); d.className = 'help';
-  d.innerHTML = '<h3>Reading &amp; scrolling</h3>' +
+  d.innerHTML = lang !== 'en' ? tr('HELP_HTML') : '<h3>Reading &amp; scrolling</h3>' +
     '<p><b>Swipe</b> up or down on the command line or the word bar to scroll the story. The keyboard stays open.</p>' +
     '<p><b>Type</b> <code>.</code> and the story scrolls down half a page; <code>,</code> scrolls back up. Handy when your thumbs are on the keyboard.</p>' +
     '<p>The thin <b>line above the command line</b> shows how much of the new text you have read. It disappears at the end.</p>' +
     '<p>New text stops at its first line, so you can start reading at the top. Scroll down to read on.</p>' +
     '<p>With a keyboard, <b>Page Up</b> and <b>Page Down</b> scroll the story while you type.</p>' +
     '<h3>The top bar</h3>' +
-    '<p><b>\u2039</b> returns to the library, <b>\u22ef</b> opens this menu. With a mouse the bar always shows. On a touch screen it hides while you read: <b>scroll up</b> or <b>tap the top edge</b> of the story to bring it back. When the story is short enough that it can\u2019t scroll, the bar simply stays.</p>' +
+    '<p><b>‹</b> returns to the library, <b>⋯</b> opens this menu. With a mouse the bar always shows. On a touch screen it hides while you read: <b>scroll up</b> or <b>tap the top edge</b> of the story to bring it back. When the story is short enough that it can’t scroll, the bar simply stays.</p>' +
     '<h3>Commands</h3>' +
     '<p><b>Tap a word</b> in the story to add it to your command. The row above the keyboard suggests words the game knows; tap one to complete it.</p>' +
     '<h3>Your place is kept</h3>' +
@@ -1291,7 +1314,7 @@ function openHelp() {
     '<h3>Adding games</h3>' +
     '<p><b>find games</b> in the library lists about 3,000 of them, with a filter for good first games. Tapping play downloads that game from the IF Archive to your device; after that it works offline.</p>' +
     '<p>You can also add your own story file (.z5, .zblorb, .ulx, .gblorb, .t3, .gam, or a .zip with one inside) with <b>+ add</b>.</p>';
-  const ok = document.createElement('button'); ok.className = 'it'; ok.textContent = 'Close'; ok.addEventListener('click', closeMenu);
+  const ok = document.createElement('button'); ok.className = 'it'; ok.textContent = tr('Close'); ok.addEventListener('click', closeMenu);
   pan.append(d, ok); openSheet();
 }
 function closeMenu() {
@@ -1303,7 +1326,7 @@ function cmd(text) {
   if (!player || !player.inputReq || player.inputReq.type !== 'line' || player.promptMode) return;
   player.input.value = text; player.submit();
 }
-const THEMES = [['lamplight','Lamplight','#F4EFE4','#8A4F0F','#1E1A15'], ['vellum','Vellum','#F3F1EC','#2F5D50','#1F1D1A'], ['lantern','Lantern','#1A1611','#E3A84E','#ECE2CC'], ['phosphor','Phosphor','#0B110C','#C9FFB8','#8EF29B'], ['amber','Amber CRT','#140D05','#FFD995','#FFB547'], ['paperback','Paperback','#FBFBF9','#2346B5','#141414'], ['night','Night','#14171C','#7CC4B8','#DCE2EA']];
+const THEMES = [['lamplight','Lamplight','#F4EFE4','#8A4F0F','#1E1A15'], ['vellum','Vellum','#F3F1EC','#B04A00','#1F1D1A'], ['lantern','Lantern','#1A1611','#E3A84E','#ECE2CC'], ['phosphor','Phosphor','#0B110C','#C9FFB8','#8EF29B'], ['amber','Amber CRT','#140D05','#FFD995','#FFB547'], ['paperback','Paperback','#FBFBF9','#2346B5','#141414'], ['night','Night','#14171C','#7CC4B8','#DCE2EA']];
 // families each theme needs beyond the two that always load
 const THEME_FONTS = {
   lamplight: 'Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;1,7..72,400&family=IBM+Plex+Mono:wght@400;700',
@@ -1318,7 +1341,8 @@ function loadThemeFonts(id) {
   const l = document.createElement('link'); l.rel = 'stylesheet';
   l.href = 'https://fonts.googleapis.com/css2?family=' + f + '&display=swap'; document.head.append(l);
 }
-function themeId() { return { light: 'vellum', dark: 'lantern' }[prefs.theme] || prefs.theme; }
+// Vellum unless something else was chosen; null means Auto, which follows the device (index.html does the same before the first paint)
+function themeId() { const t = prefs.theme || 'vellum'; return t === 'auto' ? null : { light: 'vellum', dark: 'lantern' }[t] || t; }
 function themeName() { const t = THEMES.find((t) => t[0] === themeId()); return t ? t[1].toLowerCase() : 'auto'; }
 function applyTheme() {
   const id = themeId(), root = document.documentElement;
@@ -1332,14 +1356,38 @@ function applyTheme() {
 }
 // theme list: tapping one applies it at once, so you can try them against the story behind the sheet
 if (document.fonts) document.fonts.addEventListener('loadingdone', () => { if (player && player.paint) player.paint(); });
+function openLanguages() {
+  const pan = $('pan'); pan.textContent = '';
+  const back = el('button', 'it', tr('← Back')); back.addEventListener('click', () => openMenu()); pan.append(back);
+  for (const [code, name] of [[undefined, tr('Auto')], ...Object.entries(LANGS)]) {
+    const cur = (LANGS[prefs.lang] ? prefs.lang : undefined) === code, b = el('button', 'it' + (cur ? ' on cur' : ''), name);
+    if (code) b.lang = code;
+    if (cur || !code) b.append(el('span', '', cur ? '\u2713' : tr('follows your browser')));
+    b.addEventListener('click', () => { if (cur) openMenu(); else setLanguage(code); });
+    pan.append(b);
+  }
+  openSheet();
+}
+// the texts are read once at the start, so reload; a running game is kept and reopened (see the end of this file)
+async function setLanguage(code) {
+  const apply = () => {
+    if (code) prefs.lang = code; else delete prefs.lang;
+    savePrefs();
+    if ((code || browserLang) === lang) openMenu(); else location.reload();
+  };
+  if ($('play').hidden || (code || browserLang) === lang) { apply(); return; }
+  await player.autosave();
+  const go = () => { try { sessionStorage.setItem('lamplit-reopen', current.id); } catch (e) {} apply(); };
+  if (player.autoOK) go(); else ifSaved(tr('Your latest progress isn’t saved.'), go, tr('Switch without saving'));
+}
 function openThemes() {
   const pan = $('pan'); pan.textContent = '';
-  const back = document.createElement('button'); back.className = 'it'; back.append('\u2190 Back');
+  const back = document.createElement('button'); back.className = 'it'; back.append(tr('← Back'));
   back.addEventListener('click', () => openMenu()); pan.append(back);
-  const opts = [[undefined, 'Auto', 'light-dark(#F3F1EC,#1A1611)', 'light-dark(#2F5D50,#E3A84E)', '', 'follows your phone · Vellum / Lantern'], ...THEMES];
+  const opts = [['auto', tr('Auto'), 'light-dark(#F3F1EC,#1A1611)', 'light-dark(#B04A00,#E3A84E)', '', tr('follows your phone · Vellum / Lantern')], ...THEMES];
   for (const [id, name, bg, ac, ink, note] of opts) {
     const b = document.createElement('button');
-    const cur = (themeId() || undefined) === id;
+    const cur = (themeId() || 'auto') === id;
     b.className = 'it' + (cur ? ' on cur' : '');
     const nm = document.createElement('span'); nm.className = 'nm';
     const sw = document.createElement('b'); sw.className = 'sw'; sw.style.background = bg;
@@ -1403,6 +1451,9 @@ window.addEventListener('resize', fit);
 if (vk) vk.addEventListener('geometrychange', fit);
 fit(); applyTheme(); applySize();
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => player && player.reanchor());
+for (const [id, text] of [['addBtn', '+ add'], ['findBtn', 'find games →'], ['allLbl', 'ALL GAMES']]) $(id).textContent = tr(text);
+for (const [id, text] of [['libMenuBtn', 'Menu'], ['menuBtn', 'Menu'], ['pan', 'Menu'], ['back', 'Back to library'], ['in', 'Command']]) $(id).setAttribute('aria-label', tr(text));
+$('findBtn').addEventListener('click', openShelf);
 $('addBtn').addEventListener('click', () => $('file').click());
 $('file').addEventListener('change', async (e) => {
   const f = e.target.files && e.target.files[0]; e.target.value = '';
@@ -1417,7 +1468,11 @@ $('menuBtn').addEventListener('click', openMenu);
 $('libMenuBtn').addEventListener('click', openMenu);
 $('sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') closeMenu(); });
 setTimeout(() => { const b = $('boot'); if (b) b.remove(); }, 2500);
-renderLibrary().finally(() => { const b = $('boot'); if (b) b.remove(); });
+renderLibrary().then(async () => {
+  // back into the game after the language was changed in the middle of it
+  let id = null; try { id = sessionStorage.getItem('lamplit-reopen'); sessionStorage.removeItem('lamplit-reopen'); } catch (e) {}
+  const game = id && await get('games', id); if (game) await start(game, await resumeOf(id));
+}).catch(() => {}).finally(() => { const b = $('boot'); if (b) b.remove(); });
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 

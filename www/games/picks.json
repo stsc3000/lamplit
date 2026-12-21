@@ -1,0 +1,47 @@
+[
+ {
+  "t": "9:05",
+  "a": "Adam Cadre",
+  "y": 2000,
+  "id": "qzftg3j8nh5f34i2",
+  "s": "Z-code",
+  "r": 3.97,
+  "n": 574,
+  "m": 20,
+  "b": 4,
+  "g": "Slice of life",
+  "d": "The phone rings. Oh, no — how long have you been asleep? Sure, it was a tough night, but... This is bad. This is very bad. The phone rings.",
+  "u": "https://ifarchive.org/if-archive/games/zcode/905.z5"
+ },
+ {
+  "t": "The Bat",
+  "a": "Chandler Groover",
+  "y": 2024,
+  "id": "j0sata4yi32bi2xj",
+  "s": "Glulx",
+  "r": 4.53,
+  "n": 72,
+  "m": 120,
+  "b": 3,
+  "c": [
+   2024,
+   1
+  ],
+  "g": "Superhero",
+  "d": "Master Bryce is throwing a party. As his most faithful servant, that means it's your job to make the party run smoothly. But you only have two hands—and far too many duties. You'll have to manage requests from the guests, the master's eccentric demands, and your own composure. …",
+  "u": "https://ifarchive.org/if-archive/games/competition2024/Games/THE_BAT.zip",
+  "f": "THE BAT.gblorb"
+ },
+ {
+  "t": "So, You've Never Played a Text Adventure Before, Huh?",
+  "a": "Ryan Veeder",
+  "y": 2014,
+  "id": "z9mk3i7w95wtdqnz",
+  "s": "Z-code",
+  "r": 3.53,
+  "n": 17,
+  "b": 2,
+  "d": "Robin Monaghan and her friends explore a creepy house.",
+  "u": "https://ifarchive.org/if-archive/games/zcode/So_Youve_Never_Played_a_Text.zblorb"
+ }
+]
