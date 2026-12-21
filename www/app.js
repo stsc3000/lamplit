@@ -249,7 +249,7 @@ class Player {
     const inner = $('inner'), span = () => inner.lastElementChild ? inner.lastElementChild.offsetTop + inner.lastElementChild.offsetHeight - inner.firstElementChild.offsetTop : 0;
     const before = inner.firstElementChild ? span() : 0;
     this.story.append(t);
-    if (before > 0 && this.turnNo > 1) {
+    if (before > 0 && this.turnNo >= 1) {
       const room = this.box.clientHeight - 40; // the page keeps 40px of padding at the top
       const shift = Math.min(span(), room) - Math.min(before, room);
       if (shift > 2 && inner.animate) inner.animate([{ transform: 'translateY(' + shift + 'px)' }, { transform: 'none' }], { duration: 450, easing: 'cubic-bezier(.2,.8,.2,1)' });
