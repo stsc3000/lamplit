@@ -7,7 +7,7 @@ A minimal interactive fiction player for phones, as a plain static web app / PWA
     npm install
     npm start
 
-Open http://localhost:8000. (A service worker needs `localhost` or HTTPS.) In VS Code the same thing is the default build task (Cmd+Shift+B).
+Open http://localhost:8000; the page reloads whenever a file in `www/` changes. (A service worker needs `localhost` or HTTPS.) In VS Code the same thing is the default build task (Cmd+Shift+B).
 
 ## Install on a phone
 
