@@ -242,7 +242,7 @@ class Player {
     this.story.querySelectorAll('.div').forEach((d) => d.remove());
     if (this.turnNo > 0) {
       const dv = document.createElement('div'); dv.className = 'div'; dv.setAttribute('aria-hidden', 'true'); dv.textContent = '· · ·';
-      dv.style.setProperty('--from', '4px'); t.prepend(dv);
+      t.prepend(dv);
     }
     this.story.append(t);
     this.anchor = t; this.userScrolled = false;
@@ -268,7 +268,6 @@ class Player {
     // aim at your command line (not the divider above it) and keep it clear of the faded top edge
     const mark = t.querySelector('.echo') || t.querySelector('p') || t;
     const el = this.box, max = el.scrollHeight - el.clientHeight;
-    if (!COARSE) smooth = false;
     // If the keyboard covers the page without shrinking it (as inside the Claude viewer), the browser pans the
     // whole page up to keep the input visible, so the top of the story is hidden under the screen edge.
     const pan = keyboardPan();
@@ -341,9 +340,6 @@ class Player {
       this.fill(p, rs);
       this.lastP = p;
     }
-    const j = turn._n++;
-    p.style.setProperty('--from', (p.className === 'echo' ? 8 : 16 + Math.min(j, 8) * 22 - (p.className === 'hd' ? 10 : 0)) + 'px');
-    p.style.animationDelay = (j * 45) + 'ms';
     turn.append(p);
   }
   fill(p, rs) {
@@ -633,7 +629,7 @@ class Player {
         const down = this.input.value === '.'; this.input.value = ''; this.paint();
         const visible = this.box.clientHeight - keyboardPan();
         this.userScrolled = true;
-        this.box.scrollBy({ top: (down ? 1 : -1) * Math.max(80, visible * 0.5), behavior: COARSE ? 'smooth' : 'auto' });
+        this.box.scrollBy({ top: (down ? 1 : -1) * Math.max(80, visible * 0.5), behavior: 'smooth' });
         return;
       }
       this.histPos = null; this.paint();
@@ -962,8 +958,6 @@ function openThemes() {
   }
 }
 
-
-const COARSE = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches); // touch phone/tablet
 
 /* ---------------- keyboard size ---------------- */
 // Largest height seen without the keyboard; a much smaller height means the page was resized for the keyboard.

@@ -32,8 +32,6 @@ body{background:var(--bg);color:var(--ink);font:16px/1.5 var(--ui);overflow:hidd
 button{font:inherit;color:inherit}
 button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(--ac);outline-offset:2px;border-radius:3px}
 ::selection{background:var(--halo)}
-/* mouse/trackpad browsers: no sliding text, no animated scroll */
-@media (pointer:fine){.turn p,.turn .div{animation:none!important}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 #app{height:var(--vh,100dvh);display:flex;flex-direction:column;max-width:720px;margin:0 auto}
 .bar{flex:none;height:52px;display:flex;align-items:center;gap:4px;padding:0 6px 0 10px}
@@ -116,8 +114,6 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(-
 #story em{font-style:italic}#story strong{font-weight:600}
 #story .div{text-align:center;font-size:14px;letter-spacing:.6em;padding-left:.6em;color:var(--faint);margin:6px 0 16px;font-family:var(--ui)}
 ::highlight(tap){background-color:var(--halo)}
-@keyframes riseFrom{0%{opacity:0;transform:translateY(var(--from,6px))}35%{opacity:1}100%{opacity:1;transform:none}}
-.turn p,.turn .div{animation:riseFrom 760ms cubic-bezier(.16,1,.3,1) both}
 #gridx{flex:none;margin:0 24px 6px;font:12.5px/1.45 var(--ui);color:var(--mu);white-space:pre-wrap;overflow-wrap:anywhere}
 #gridx.tall{max-height:38vh;overflow:auto;border-bottom:1px dashed var(--rule);padding-bottom:8px;color:var(--ink)}
 #menu{position:absolute;left:0;right:0;top:52px;bottom:118px;display:flex;flex-direction:column;padding:4px 16px 0;background:var(--bg);z-index:2}
