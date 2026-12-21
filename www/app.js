@@ -268,6 +268,7 @@ class Player {
     // aim at your command line (not the divider above it) and keep it clear of the faded top edge
     const mark = t.querySelector('.echo') || t.querySelector('p') || t;
     const el = this.box, max = el.scrollHeight - el.clientHeight;
+    if (!COARSE) smooth = false;
     // If the keyboard covers the page without shrinking it (as inside the Claude viewer), the browser pans the
     // whole page up to keep the input visible, so the top of the story is hidden under the screen edge.
     const pan = keyboardPan();
@@ -632,7 +633,7 @@ class Player {
         const down = this.input.value === '.'; this.input.value = ''; this.paint();
         const visible = this.box.clientHeight - keyboardPan();
         this.userScrolled = true;
-        this.box.scrollBy({ top: (down ? 1 : -1) * Math.max(80, visible * 0.5), behavior: 'smooth' });
+        this.box.scrollBy({ top: (down ? 1 : -1) * Math.max(80, visible * 0.5), behavior: COARSE ? 'smooth' : 'auto' });
         return;
       }
       this.histPos = null; this.paint();
@@ -961,6 +962,8 @@ function openThemes() {
   }
 }
 
+
+const COARSE = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches); // touch phone/tablet
 
 /* ---------------- keyboard size ---------------- */
 // Largest height seen without the keyboard; a much smaller height means the page was resized for the keyboard.
