@@ -34,7 +34,7 @@ A minimal, beautiful interactive fiction player for Android (a PWA).
 3. **Clickable links** — hyperlink support for Glulx games that use tappable words.
 4. **Game end and errors** — clear restart / restore / undo choice after death or the end; readable interpreter crash and `quit` handling.
 5. **Titles from the game file** — title, author and cover from Blorb metadata instead of the filename.
-6. ~~Credits and licences~~ — LICENSE (GPL-2.0) and CREDITS.md added; bundled Adventure story file removed. Still to do: an in-app credits screen.
+6. ~~Credits and licences~~ — done: LICENSE (GPL-2.0), CREDITS.md, and *credits & licenses* in the app, linked from every page outside the games and from the ⋯ menu.
 7. **Format smoke test** — one or two games per format (Z-code, Glulx, TADS 2 and 3, Hugo, ADRIFT); fix what breaks.
 
 ## MVP — should have

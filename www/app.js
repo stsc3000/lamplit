@@ -1244,7 +1244,7 @@ async function renderLink() {
   gameRows(owned).details(e, more, true)(); cont.append(page);
   const acts = el('div', 'acts'), lib = el('button', 'btn', tr('library')), other = el('button', 'btn', tr('find games →'));
   lib.addEventListener('click', () => { stopDownload(); clearLink(); renderLibrary(); }); other.addEventListener('click', openShelf);
-  acts.append(lib, other); list.append(acts);
+  acts.append(lib, other); list.append(acts, creditNote(true));
 }
 
 async function renderShelf() {
@@ -1314,9 +1314,7 @@ async function renderShelf() {
         else end.append(el('p', 'note', tr('Browser games, such as those made with Twine, aren’t listed because lamplit can’t run them.')));
       }
     }
-    const by = el('p', 'note');
-    by.innerHTML = CREDIT_HTML;
-    list.append(by);
+    list.append(creditNote(true));
   };
   const fresh = () => { shelfRows = 60; shelfOpen = null; draw(); };
   // a well-liked game you don't have yet, from what the filters show
@@ -1409,6 +1407,7 @@ async function renderLibrary() {
     rm.style.marginLeft = 'auto'; acts.append(rm);
     row.append(open, acts); list.append(row);
   }
+  list.append(creditNote());
 }
 // no games yet: a title page with one big thing to do, and a few good first games to start right away
 async function renderWelcome(cont, list) {
@@ -1416,7 +1415,7 @@ async function renderWelcome(cont, list) {
   page.append(el('h1', '', tr('Pick a story.')), el('p', '', tr('About 3,000 text adventures, free to play right here.')), go);
   go.addEventListener('click', openShelf); cont.append(page);
   const picks = el('div'), own = el('button', 'btn quiet', tr('or add a story file of your own'));
-  own.addEventListener('click', () => $('file').click()); list.append(picks, own);
+  own.addEventListener('click', () => $('file').click()); list.append(picks, own, creditNote(true));
   try {
     const r = await fetch('games/picks.json'); if (!r.ok) return;
     const games = await r.json(); if (!picks.isConnected) return;
@@ -1441,6 +1440,7 @@ function openMenu() {
     ['Restore', '', () => cmd('restore')],
     ['Restart', '', () => current && ifSaved(tr('Restart? Your latest progress isn’t saved.'), () => start(current), tr('Restart without saving'))]]),
     ['Help', '', () => openHelp()],
+    ['Credits & licenses', '', () => openAbout()],
     ['Fullscreen', document.fullscreenElement ? 'on' : (fsRefused ? 'not allowed here' : 'off'), () => toggleFullscreen(), true],
     ['Text size', textSize(), () => { prefs.size = SIZES[(SIZES.indexOf(textSize()) + 1) % 3]; savePrefs(); applySize(); openMenu(); }, true],
     ['Theme', themeName(), () => openThemes(), true],
@@ -1474,6 +1474,25 @@ async function toggleFullscreen() {
   setTimeout(openMenu, 250);
 }
 document.addEventListener('fullscreenchange', () => { keyboardMode(); fit(); if (!$('sheet').hidden) openMenu(); });
+// who made what, and under which licence
+const ABOUT_HTML = lang !== 'en' ? tr('ABOUT_HTML') : '<p class="lead">lamplit is only an interface. The hard parts were done by others, many of them volunteers, over decades. Thank you!</p><h3>The games</h3><p>Written by their authors, and they belong to them. They come straight from the <a href="https://ifarchive.org" target="_blank" rel="noopener">IF Archive</a>, which has been preserving them since 1992.</p><h3>The interpreters</h3><p>These programs actually run the games:</p><ul><li><b><a href="https://github.com/garglk/garglk/tree/master/terps/bocfel" target="_blank" rel="noopener">Bocfel</a></b> · Chris Spiegel<br><small>Z-code · MIT</small></li><li><b><a href="https://github.com/DavidKinder/Git" target="_blank" rel="noopener">Git</a></b> · Iain Merrick, David Kinder<br><small>Glulx · MIT</small></li><li><b><a href="https://github.com/tads-intfic/tads-runner" target="_blank" rel="noopener">TADS</a></b> · Michael J. Roberts<br><small>TADS 2, 3 · GPL 2</small></li><li><b><a href="https://github.com/hugoif/hugo-unix" target="_blank" rel="noopener">Hugo</a></b> · Kent Tessman<br><small>Hugo · BSD</small></li><li><b><a href="https://github.com/garglk/garglk/tree/master/terps/scare" target="_blank" rel="noopener">SCARE</a></b> · Simon Baldwin, Mark J. Tilford<br><small>ADRIFT 4 · GPL 2</small></li></ul><p><a href="https://github.com/curiousdannii/emglken" target="_blank" rel="noopener">Emglken</a> by Dannii Willis brings them all to the web, with RemGlk-rs and AsyncGlk, based on work by Andrew Plotkin (MIT).</p><h3>The game list</h3><p>Listings, blurbs, ratings and play times come from <a href="https://ifdb.org" target="_blank" rel="noopener">IFDB</a> and its players, <a href="https://creativecommons.org/licenses/by/3.0/us/" target="_blank" rel="noopener">CC BY 3.0 US</a>. lamplit shows a selection, with some blurbs shortened.</p><h3>The fonts</h3><p>Newsreader, Courier Prime, Literata, IBM Plex Mono, Source Serif 4, Inter, Atkinson Hyperlegible: <a href="https://openfontlicense.org" target="_blank" rel="noopener">SIL Open Font License 1.1</a>.</p><h3>Privacy</h3><p>No cookies, no tracking, no account. Your games, saves and settings stay on your device. The site itself comes from GitHub, and tapping play fetches the game from the IF Archive; like any web server, both see your IP address.</p><h3>lamplit itself</h3><p>GNU General Public License, version 2, without any warranty. The source code is on <a href="https://github.com/stsc3000/lamplit" target="_blank" rel="noopener">GitHub</a>.</p>';
+function openAbout() {
+  const pan = $('pan'); pan.textContent = '';
+  const d = el('div', 'help about'), full = el('div', 'full'), done = el('button', 'it', tr('Close'));
+  d.innerHTML = ABOUT_HTML; d.append(el('h3', '', tr('Full license texts')), full);
+  for (const [name, file] of [[tr('Interpreters and other software'), 'third-party.txt'], [tr('Fonts'), 'fonts.txt'], ['GNU General Public License 2', 'gpl-2.0.txt']]) {
+    const box = el('details'), text = el('pre'); text.lang = 'en'; box.append(el('summary', '', name), text); full.append(box);
+    fetch('licenses/' + file).then((r) => { if (!r.ok) throw new Error(r.status); return r.text(); }).then((t) => { text.textContent = t; })
+      .catch(() => { text.textContent = tr('This text couldn’t be loaded. Check your connection and try again.'); });
+  }
+  done.addEventListener('click', closeMenu); pan.append(d, done); openSheet();
+}
+// at the end of every page outside the games; info: the page shows texts from IFDB
+function creditNote(info) {
+  const p = el('p', 'note credit'), b = el('button', 'lnk', tr('credits & licenses')); b.addEventListener('click', openAbout);
+  if (info) { const s = el('span'); s.innerHTML = CREDIT_HTML; p.append(s, ' '); }
+  p.append(tr('lamplit is only the interface; the hard parts were done by others:') + ' ', b); return p;
+}
 function openHelp() {
   const pan = $('pan'); pan.textContent = '';
   const d = document.createElement('div'); d.className = 'help';
@@ -1506,27 +1525,13 @@ function cmd(text) {
   player.input.value = text; player.submit();
 }
 const THEMES = [['lamplight','Lamplight','#F4EFE4','#8A4F0F','#1E1A15'], ['vellum','Vellum','#F3F1EC','#B04A00','#1F1D1A'], ['lantern','Lantern','#1A1611','#E3A84E','#ECE2CC'], ['phosphor','Phosphor','#0B110C','#C9FFB8','#8EF29B'], ['amber','Amber CRT','#140D05','#FFD995','#FFB547'], ['paperback','Paperback','#FBFBF9','#2346B5','#141414'], ['night','Night','#14171C','#7CC4B8','#DCE2EA']];
-// families each theme needs beyond the two that always load
-const THEME_FONTS = {
-  lamplight: 'Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;1,7..72,400&family=IBM+Plex+Mono:wght@400;700',
-  lantern: 'Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;1,7..72,400&family=IBM+Plex+Mono:wght@400;700',
-  phosphor: 'IBM+Plex+Mono:ital,wght@0,400;0,700;1,400', amber: 'IBM+Plex+Mono:ital,wght@0,400;0,700;1,400',
-  paperback: 'Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&family=Inter:wght@400;700',
-  night: 'Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=IBM+Plex+Mono:wght@400;700'
-};
-const fontsLoaded = new Set();
-function loadThemeFonts(id) {
-  const f = THEME_FONTS[id]; if (!f || fontsLoaded.has(f)) return; fontsLoaded.add(f);
-  const l = document.createElement('link'); l.rel = 'stylesheet';
-  l.href = 'https://fonts.googleapis.com/css2?family=' + f + '&display=swap'; document.head.append(l);
-}
 // Vellum unless something else was chosen; null means Auto, which follows the device (index.html does the same before the first paint)
 function themeId() { const t = prefs.theme || 'vellum'; return t === 'auto' ? null : { light: 'vellum', dark: 'lantern' }[t] || t; }
 function themeName() { const t = THEMES.find((t) => t[0] === themeId()); return t ? t[1].toLowerCase() : 'auto'; }
 function applyTheme() {
   const id = themeId(), root = document.documentElement;
   root.classList.remove('t-light', 't-dark', ...THEMES.map((t) => 'th-' + t[0]));
-  if (id) { root.classList.add('th-' + id); loadThemeFonts(id); }
+  if (id) root.classList.add('th-' + id);
   // the canvas behind the page (overscroll, browser bars) follows the theme too
   let m = document.querySelector('meta[name=theme-color]');
   if (!m) { m = document.createElement('meta'); m.name = 'theme-color'; document.head.append(m); }

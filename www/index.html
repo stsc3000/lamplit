@@ -9,7 +9,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="manifest" href="manifest.json">
 <meta name="claude:search" content="A mobile web player for interactive fiction and text adventures that runs Z-code, Glulx, TADS, Hugo and ADRIFT games in the browser. You keep a library of story files on your phone, play by typing commands with game-aware autocomplete and tap-to-insert words, and save and restore games. Minimal paper-like reading layout with a typewriter prompt, similar to Frotz, Parchment or Fabularium.">
-<link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400&family=Courier+Prime:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="fonts/fonts.css">
 <script>
 // the chosen theme before the first paint, so the page doesn't flash in another one (see themeId in app.js)
 (() => { let t; try { t = JSON.parse(localStorage.getItem('lamplit-prefs') || '{}').theme; } catch (e) {}
@@ -236,6 +236,12 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(-
 #sheet .help{max-height:62vh;overflow-y:auto;font:15px/1.5 var(--ui);color:var(--ink)}
 #sheet .help h3{font:700 11px var(--ui);letter-spacing:.14em;text-transform:uppercase;color:var(--mu);margin:14px 0 4px}
 #sheet .help p{margin:0 0 8px}
+#sheet .help a{color:var(--ac)}
+#sheet .about .lead{font:19px/1.45 var(--story);margin:8px 0 12px}
+#sheet .about ul{list-style:none;margin:0 0 8px;padding:0}#sheet .about li{padding:5px 0}#sheet .about small{color:var(--mu);font-size:13px}
+#sheet .about summary{cursor:pointer;padding:10px 0;color:var(--ac)}
+#sheet .about pre{margin:0 0 12px;font:12px/1.5 var(--ui);white-space:pre-wrap;overflow-wrap:anywhere}
+.credit{margin-top:32px}.credit .lnk{border:0;background:none;padding:0;min-height:44px;font:inherit;color:var(--ac);text-decoration:underline;text-underline-offset:3px;cursor:pointer}
 #sheet .help code{font-family:var(--mono,monospace);color:var(--ac)}
 </style>
 <div id="sheet" hidden><div class="pan" id="pan" role="dialog" aria-modal="true" aria-label="Menu" tabindex="-1"></div></div>
