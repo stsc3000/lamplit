@@ -1,0 +1,21 @@
+{
+  "name": "Lamplit",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:22",
+  "features": {
+    "ghcr.io/anthropics/devcontainer-features/claude-code:1": {}
+  },
+  "remoteUser": "node",
+  "containerEnv": { "CLAUDE_CONFIG_DIR": "/home/node/.claude" },
+  "mounts": [
+    // keeps the Claude login and history across rebuilds
+    "source=lamplit-claude,target=/home/node/.claude,type=volume",
+    // Linux packages, kept apart from the host's node_modules
+    "source=lamplit-node-modules,target=${containerWorkspaceFolder}/node_modules,type=volume"
+  ],
+  // host port 8001, so it doesn't clash with a dev server running on the host at 8000
+  "appPort": ["127.0.0.1:8001:8000"],
+  "postCreateCommand": "sudo chown node:node /home/node/.claude node_modules && npm ci",
+  "customizations": {
+    "vscode": { "extensions": ["anthropic.claude-code"] }
+  }
+}

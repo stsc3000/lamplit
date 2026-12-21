@@ -9,6 +9,14 @@ A minimal interactive fiction player for phones, as a plain static web app / PWA
 
 Open http://localhost:8000; the page reloads whenever a file in `www/` changes. (A service worker needs `localhost` or HTTPS.) In VS Code the same thing is the default build task (Cmd+Shift+B).
 
+## Claude in a container
+
+With Docker running:
+
+    npm run claude
+
+This starts the dev container (`.devcontainer/`) and opens Claude Code in it. Log in once; the login is kept in the `lamplit-claude` volume. `npm start` inside the container is reachable from the host at http://localhost:8001. In VS Code, *Reopen in Container* uses the same setup.
+
 ## Install on a phone
 
 `www/` is deployed to GitHub Pages by `.github/workflows/pages.yml` on every push to `main` (Settings → Pages → Source: *GitHub Actions*). Any static HTTPS host works too. Open the site it in Chrome and choose *Add to Home screen* / *Install app*. After the first visit the app and engines work offline (`www/sw.js`). Games and saves live in the browser's storage.

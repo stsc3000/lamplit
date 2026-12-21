@@ -4,9 +4,11 @@
   "description": "Lamplit: interactive fiction player (static PWA in www/)",
   "license": "GPL-2.0-only",
   "scripts": {
-    "start": "live-server www --port=8000 --no-browser"
+    "start": "live-server www --port=8000 --no-browser",
+    "claude": "devcontainer up --workspace-folder . && devcontainer exec --workspace-folder . claude"
   },
   "devDependencies": {
+    "@devcontainers/cli": "^0.93.0",
     "live-server": "^1.2.2"
   }
 }
