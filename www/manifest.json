@@ -1,6 +1,6 @@
 {
-  "name": "Lamplit",
-  "short_name": "Lamplit",
+  "name": "lamplit",
+  "short_name": "lamplit",
   "description": "Text adventures for your phone.",
   "start_url": "./index.html",
   "display": "standalone",

@@ -172,7 +172,7 @@ class Player {
   update(d) {
     if (this.dead) return;
     this.waiting = false;
-    if (d.type === 'error') { this.say('[Interpreter error: ' + d.message + ']'); return; }
+    if (d.type === 'error') { this.endResume(); this.say('[Interpreter error: ' + d.message + ']'); return; }
     if (d.type === 'pass') return;
     if (d.type === 'retry') { setTimeout(() => this.send({ type: 'refresh' }), 2000); return; }
     if (d.type !== 'update' || d.gen === this.gen) return;
@@ -209,23 +209,32 @@ class Player {
     else this.charQueue = [];
     if (this.resume) this.autoResume();
   }
-  // "continue": restore the newest save by itself. Anything unexpected hands control back to the player.
+  // "continue": restore the newest save by itself. Many games open with "press space" or a yes/no question, so get
+  // past those (out of sight) until a command prompt takes "restore". The restore replaces whatever was answered here.
+  // If that never happens, hand control back to the player.
   autoResume() {
-    const r = this.resume;
-    if (r.step === 'cmd') {
-      if (this.promptMode || !this.inputReq || this.inputReq.type !== 'line') { this.resume = null; return; }
-      r.step = 'file'; this.input.value = 'restore'; this.submit();
-    } else if (r.step === 'file') {
-      this.resume = null;
-      if (!this.promptMode || this.promptMode.save) return;
+    const r = this.resume, q = this.inputReq;
+    if (this.promptMode) {
+      this.endResume();
+      if (this.promptMode.save) return;
       // drop the intro: the story continues from the save
       $('inner').textContent = '';
       const n = document.createElement('p'); n.className = 'resumed';
       n.textContent = 'Continued from \u201c' + r.name + '\u201d \u00b7 saved ' + ago(r.time);
       $('inner').append(n);
       this.input.value = r.name; this.submit();
+      return;
     }
+    if (!q && !this.over) return; // a timed pause: wait for the game to ask for something
+    if (!q || (q.type === 'char' ? ++r.keys > 30 : ++r.lines > 6)) {
+      this.endResume();
+      this.say('[Could not restore \u201c' + r.name + '\u201d automatically. When the game takes commands, type RESTORE.]');
+      return;
+    }
+    if (q.type === 'char') this.sendChar(' ');
+    else { this.inputReq = null; this.send({ type: 'line', window: q.id, value: r.lines % 2 ? 'restore' : 'yes' }); }
   }
+  endResume() { this.resume = null; this.box.style.visibility = this.menuOn ? 'hidden' : ''; }
 
   getlibrary() { return null; }
   inited() { return true; }
@@ -272,6 +281,8 @@ class Player {
     requestAnimationFrame(() => this.scrollTo(t));
   }
   trim() { const ts = this.story.querySelectorAll('.turn'); for (let i = 0; i < ts.length - 200; i++) ts[i].remove(); }
+  // position within the scrolled page, ignoring a slide-in that is still running
+  yOf(n) { return Math.max(0, n.getBoundingClientRect().top - this.story.getBoundingClientRect().top); }
   scrollTo(t, smooth = this.turnNo > 1) {
     if (!t || !t.isConnected) return;
     // aim at your command line (not the divider above it) and keep it clear of the faded top edge
@@ -282,7 +293,7 @@ class Player {
     const pan = keyboardPan();
     const boxTop = el.getBoundingClientRect().top;
     const offset = Math.max(64, pan + 40 - boxTop);
-    const top = Math.max(0, Math.min(max, el.scrollTop + mark.getBoundingClientRect().top - boxTop - offset));
+    const top = Math.max(0, Math.min(max, this.yOf(mark) - offset));
     el.scrollTo({ top, behavior: smooth ? 'smooth' : 'auto' });
   }
   // after the screen changes size (keyboard, browser bars), keep the start of the newest text in view
@@ -297,7 +308,7 @@ class Player {
     if (!more) return;
     // measured over the newest reply, not the whole transcript, so the line actually moves
     let start = 0;
-    if (this.anchor && this.anchor.isConnected) start = Math.max(0, this.anchor.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop);
+    if (this.anchor && this.anchor.isConnected) start = this.yOf(this.anchor);
     const seen = el.scrollTop + el.clientHeight - start, total = el.scrollHeight - start;
     bar.style.setProperty('--p', Math.max(0.04, Math.min(1, total > 0 ? seen / total : 1)).toFixed(4));
   }
@@ -392,7 +403,7 @@ class Player {
     menu.hidden = !this.menuOn;
     if (this.menuOn) showBar(0); else if (this.wasMenu) setTimeout(hideBar, 0);
     this.wasMenu = this.menuOn;
-    $('story').style.visibility = this.menuOn ? 'hidden' : '';
+    $('story').style.visibility = this.menuOn || this.resume ? 'hidden' : '';
     if (this.menuOn) {
       // a full-screen menu drawn by the game: show its lines as tappable rows
       const list = $('menurows'); list.textContent = '';
@@ -429,6 +440,7 @@ class Player {
     const t = this.beginTurn(); const p = document.createElement('p'); p.textContent = text; t.append(p); this.endTurn(t);
   }
   ended() {
+    this.over = true;
     this.inputReq = null; this.setInputMode();
     this.say('[The story has ended. Go back to the library to play again.]');
   }
@@ -589,7 +601,7 @@ class Player {
     this.input.value = nv; this.input.setSelectionRange(nv.length, nv.length); this.input.focus({ preventScroll: true }); this.paint();
   }
   tapWord(e) {
-    if (e.clientY - this.box.getBoundingClientRect().top < 56) { showBar(3000); return; }
+    if (!DESKTOP.matches && e.clientY - this.box.getBoundingClientRect().top < 56) { showBar(3000); return; }
     if (window.getSelection && String(window.getSelection())) return;
     const r = document.caretRangeFromPoint ? document.caretRangeFromPoint(e.clientX, e.clientY) : null;
     if (!r || r.startContainer.nodeType !== 3) return;
@@ -647,7 +659,8 @@ class Player {
     on(this.input, 'focus', () => { hideBar(); [350, 750, 1300].forEach((ms) => setTimeout(() => this.reanchor(), ms)); });
     on(document, 'selectionchange', () => { if (document.activeElement === this.input) this.paint(); });
     on(this.input, 'keydown', (e) => {
-      if ((e.key === 'Tab' || e.key === 'ArrowRight') && this.best && this.input.selectionStart === this.input.value.length && this.mir.querySelector('.gh')) { e.preventDefault(); this.accept1(this.best); }
+      // Tab takes the first suggestion, even before you type any of it; the right arrow only completes a half-typed word
+      if (((e.key === 'Tab' && !e.shiftKey) || (e.key === 'ArrowRight' && this.mir.querySelector('.gh'))) && !this.charMode && this.best && this.input.selectionStart === this.input.value.length) { e.preventDefault(); this.accept1(this.best); }
       else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
         if (!this.history.length) return;
         e.preventDefault();
@@ -703,6 +716,7 @@ class Player {
 
 
 /* ---------------- top bar: hidden while reading, shown when useful ---------------- */
+const DESKTOP = window.matchMedia('(hover:hover) and (pointer:fine)'); // the top bar always shows here (see index.html)
 let barTimer = 0;
 function showBar(ms = 2500) {
   const bar = document.querySelector('#play .bar'); bar.classList.add('show');
@@ -731,14 +745,14 @@ async function start(game, resume) {
   const data = new Uint8Array(game.data);
   dialog.mem['/story/' + game.file] = data;
   player.dialog = dialog;
-  if (resume) player.resume = { step: 'cmd', name: resume.name, time: resume.time };
+  if (resume) { player.resume = { name: resume.name, time: resume.time, keys: 0, lines: 0 }; $('story').style.visibility = 'hidden'; }
   if (game.format === 'zcode') player.dict = zDictionary(data);
   try {
     const mod = await import('./engines/' + ENGINES[game.format] + '.js');
     const vm = await mod.default();
     vm.start({ arguments: ['/story/' + game.file], Dialog: dialog, GlkOte: player });
   } catch (e) {
-    player.say('[Could not start the interpreter: ' + (e && e.message || e) + ']');
+    player.endResume(); player.say('[Could not start the interpreter: ' + (e && e.message || e) + ']');
   }
 }
 
@@ -868,11 +882,12 @@ function ago(t) {
 /* ---------------- menu sheet ---------------- */
 function openMenu() {
   const pan = $('pan'); pan.textContent = '';
-  const items = [
+  // the library has the same menu, without the game commands
+  const items = [...($('play').hidden ? [] : [
     ['Undo', '', () => cmd('undo')],
     ['Save', '', () => cmd('save')],
     ['Restore', '', () => cmd('restore')],
-    ['Restart', '', () => current && start(current)],
+    ['Restart', '', () => current && start(current)]]),
     ['Help', '', () => openHelp()],
     ['Fullscreen', document.fullscreenElement ? 'on' : (fsRefused ? 'not allowed here' : 'off'), () => toggleFullscreen(), true],
     ['Theme', themeName(), () => openThemes(), true]
@@ -904,7 +919,7 @@ function openHelp() {
     '<p>The thin <b>line above the command line</b> shows how much of the new text you have read. It disappears at the end.</p>' +
     '<p>New text stops at its first line, so you can start reading at the top. Scroll down to read on.</p>' +
     '<h3>The top bar</h3>' +
-    '<p>It hides while you read. <b>Scroll up</b> or <b>tap the top edge</b> of the story to bring it back: <b>\u2039</b> returns to the library, <b>\u22ef</b> opens this menu. When the story is short enough that it can\u2019t scroll, the bar simply stays.</p>' +
+    '<p><b>\u2039</b> returns to the library, <b>\u22ef</b> opens this menu. With a mouse the bar always shows. On a touch screen it hides while you read: <b>scroll up</b> or <b>tap the top edge</b> of the story to bring it back. When the story is short enough that it can\u2019t scroll, the bar simply stays.</p>' +
     '<h3>Commands</h3>' +
     '<p><b>Tap a word</b> in the story to add it to your command. The row above the keyboard suggests words the game knows; tap one to complete it.</p>' +
     '<h3>Adding games</h3>' +
@@ -1012,6 +1027,7 @@ $('file').addEventListener('change', async (e) => {
 });
 $('back').addEventListener('click', backToLibrary);
 $('menuBtn').addEventListener('click', openMenu);
+$('libMenuBtn').addEventListener('click', openMenu);
 $('sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') closeMenu(); });
 setTimeout(() => { const b = $('boot'); if (b) b.remove(); }, 2500);
 renderLibrary().finally(() => { const b = $('boot'); if (b) b.remove(); });
