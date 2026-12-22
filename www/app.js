@@ -160,8 +160,10 @@ const ALLPREPS = new Set(Object.values(PREPS).flat().concat(Object.values(PREPS1
 const ABBREV = new Set(['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw', 'u', 'd', 'x', 'i', 'l', 'z', 'g', 'q']);
 
 // hold a word: what to offer for it. "fixed": things nobody can pick up
+// rose: the compass, row by row, as [label, command]; more: what doesn't fit on it
 const ACTIONS = {
-  en: { look: 'examine', take: 'take', dirs: ['north', 'south', 'east', 'west', 'northeast', 'northwest', 'southeast', 'southwest', 'north-east', 'north-west', 'south-east', 'south-west', 'up', 'down', 'upstairs', 'downstairs'],
+  en: { rose: [['nw', 'northwest'], ['n', 'north'], ['ne', 'northeast'], ['w', 'west'], ['look', 'look'], ['e', 'east'], ['sw', 'southwest'], ['s', 'south'], ['se', 'southeast']], more: ['up', 'down', 'in', 'out'],
+    look: 'examine', take: 'take', dirs: ['north', 'south', 'east', 'west', 'northeast', 'northwest', 'southeast', 'southwest', 'north-east', 'north-west', 'south-east', 'south-west', 'up', 'down', 'upstairs', 'downstairs'],
     fixed: /^(doors?|doorway|gates?|windows?|walls?|floor|ceiling|roof|sky|sun|moon|stars?|ground|room|bedroom|bathroom|kitchen|hall|hallway|house|building|street|road|path|trees?|forest|river|lake|sea|stairs|staircase|ladder|bed|desk|cupboard|wardrobe|dresser|fireplace|man|woman|boy|girl|guard|king|queen|shopkeeper|bartender|captain|doctor|wizard|troll)$/,
     fits: [[/^(doors?|gates?|windows?|box|boxes|mailbox|chest|trunk|case|suitcase|briefcase|bags?|drawers?|cupboard|cabinet|wardrobe|dresser|safe|envelope|jar|crate|wallet|purse|package|parcel|fridge|refrigerator|locker)$/, 'open'],
       [/^(books?|notebook|letters?|notes?|signs?|papers?|newspaper|magazine|leaflet|scrolls?|maps?|poster|diary|journal|plaque|label|inscription|card|envelope|pamphlet|page)$/, 'read'],
@@ -171,7 +173,8 @@ const ACTIONS = {
       [/^(water|wine|beer|coffee|tea|potion|milk|juice)$/, 'drink'],
       [/^(button|lever|switch)$/, 'push'], [/^(lever|rope|chain|cord|handle)$/, 'pull'], [/^(dial|knob|crank|wheel)$/, 'turn'], [/^(trees?|ladder|stairs|staircase)$/, 'climb'],
       [/^(man|woman|boy|girl|guard|king|queen|shopkeeper|bartender|captain|doctor|wizard|troll)$/, 'talk to'], [/^(telephone|phone)$/, 'answer']] },
-  de: { look: 'untersuche', take: 'nimm', dirs: ['norden', 'süden', 'osten', 'westen', 'nordosten', 'nordwesten', 'südosten', 'südwesten'],
+  de: { rose: [['nw', 'nordwesten'], ['n', 'norden'], ['no', 'nordosten'], ['w', 'westen'], ['schau', 'schau'], ['o', 'osten'], ['sw', 'südwesten'], ['s', 'süden'], ['so', 'südosten']], more: ['hoch', 'runter', 'rein', 'raus'],
+    look: 'untersuche', take: 'nimm', dirs: ['norden', 'süden', 'osten', 'westen', 'nordosten', 'nordwesten', 'südosten', 'südwesten'],
     fixed: /^(türe?n?|tor|fenster|wand|wände|boden|decke|himmel|mond|sonne|baum|bäume|haus|straße|weg|treppe|bett|schrank|mann|frau)$/,
     fits: [[/^(türe?|tor|fenster|kiste|truhe|schachtel|koffer|tasche|schublade|schrank|briefkasten|umschlag)$/, 'öffne'], [/^(buch|brief|zettel|schild|zeitung|karte|notiz|tagebuch)$/, 'lies']] },
 };
@@ -769,7 +772,7 @@ class Player {
     this.mark(at.range, 450); this.insertWord(at.word);
     if (!DESKTOP.matches && !prefs.holdTip && this.inputReq && this.inputReq.type === 'line' && ++this.taps === 3) {
       prefs.holdTip = 1; savePrefs();
-      const tip = $('tip'); tip.textContent = tr('Tip: hold a word to see what you can do with it.'); tip.hidden = false; setTimeout(() => { tip.hidden = true; }, 6000);
+      const tip = $('tip'); tip.textContent = tr('Tip: hold a word to see what you can do with it, or an empty spot for a compass.'); tip.hidden = false; setTimeout(() => { tip.hidden = true; }, 6000);
     }
   }
   wordAt(x, y) {
@@ -800,24 +803,43 @@ class Player {
     return [set.look, ...(set.fixed.test(word) ? [] : [set.take]), ...extra].filter((v) => knows(v.split(' ')[0])).slice(0, 4).map((v) => v + ' ' + word);
   }
   openVerbs(x, y, touch) {
-    const at = this.wordAt(x, y); if (!at || this.menuOn) return false;
-    const near = [...at.range.getClientRects()].some((q) => x > q.left - 12 && x < q.right + 12 && y > q.top - 8 && y < q.bottom + 8);
+    if (this.menuOn) return false;
+    const at = this.wordAt(x, y), near = !!at && [...at.range.getClientRects()].some((q) => x > q.left - 12 && x < q.right + 12 && y > q.top - 8 && y < q.bottom + 8);
     const list = near ? this.commandsFor(at.word) : [];
-    if (!near || (!list.length && !touch)) return false;
-    const box = $('verbs'); box.textContent = '';
+    const r = this.inputReq, set = ACTIONS[(this.box.lang || 'en').slice(0, 2)];
+    const rose = !list.length && r && r.type === 'line' && !this.promptMode && set;
+    if (rose && touch && (x < 24 || x > innerWidth - 24)) return false; // the edges belong to the phone's back gesture
+    if (!list.length && !rose && !(near && touch)) return false;
+    const box = $('verbs'); box.textContent = ''; box.className = rose ? 'rose' : '';
+    let into = box;
     const add = (label, fn, cls) => {
       const b = document.createElement('button'); b.type = 'button'; b.textContent = label; if (cls) b.className = cls;
       b.setAttribute('role', 'menuitem'); b.act = fn;
       for (const ev of ['pointerdown', 'mousedown']) b.addEventListener(ev, (e) => e.preventDefault()); // the keyboard stays as it is
-      b.addEventListener('click', () => fn(b)); box.append(b);
+      b.addEventListener('click', () => fn(b)); into.append(b); return b;
     };
     for (const c of list) add(c, () => { this.closeVerbs(); this.sendAside(c); });
+    if (rose) {
+      // not on a thing: a compass around the finger. Directions named in the newest text stand out
+      const now = [...this.story.querySelectorAll('.turn')].pop(), named = new Set([...(now ? now.querySelectorAll('.dir') : [])].map((d) => d.textContent.toLowerCase().replace('-', '').replace('stairs', '')));
+      const go = (label, c, cls) => add(label, () => { this.closeVerbs(); this.sendAside(c); }, cls + (named.has(c) ? ' exit' : '')).setAttribute('aria-label', c);
+      into = el('div', 'grid'); box.append(into); set.rose.forEach(([label, c], i) => go(label, c, i === 4 ? 'mid' : 'dir8'));
+      into = el('div', 'more'); box.append(into); for (const c of set.more) go(c, c, 'side');
+      into = box;
+    }
     // text can't be selected by touch, because holding opens this menu
-    if (touch) add(tr('copy paragraph'), async (b) => {
+    if (touch && near) add(tr('copy paragraph'), async (b) => {
       const p = at.range.startContainer.parentElement.closest('p,pre') || at.range.startContainer.parentElement;
       try { await navigator.clipboard.writeText(p.innerText.trim()); b.textContent = tr('copied'); } catch (e) { b.textContent = tr('copying didn’t work'); }
       setTimeout(() => { if (b.isConnected) this.closeVerbs(); }, 900);
     }, 'quiet');
+    if (rose) {
+      box.hidden = false;
+      const g = box.firstChild, half = g.offsetTop + g.offsetHeight / 2;
+      box.style.left = Math.max(8, Math.min(innerWidth - box.offsetWidth - 8, x - box.offsetWidth / 2)) + 'px';
+      box.style.top = Math.max(4, Math.min(viewH() - box.offsetHeight - 4, y - half)) + 'px';
+      return 'rose';
+    }
     // above the word if it fits there, with the first command next to the finger
     box.hidden = false; box.classList.remove('up');
     const q = at.range.getBoundingClientRect(), h = box.offsetHeight, wd = box.offsetWidth, end = this.box.getBoundingClientRect().bottom + 60;
@@ -909,7 +931,7 @@ class Player {
     });
     // a tap adds the word to the command; holding it opens the commands for it. Without lifting, slide to one and let go to send it
     let hold = null, eat = 0;
-    const drop = () => { if (hold) clearTimeout(hold.timer); hold = null; };
+    const drop = () => { if (hold) { clearTimeout(hold.timer); clearTimeout(hold.rest); } hold = null; };
     on(this.box, 'click', (e) => { if (e.timeStamp < eat) { eat = 0; return; } this.tapWord(e); });
     on(document, 'pointerdown', (e) => {
       if ($('verbs').hidden || $('verbs').contains(e.target)) return;
@@ -925,9 +947,21 @@ class Player {
       const t = e.touches[0];
       if (!hold.open) { if (Math.hypot(t.clientX - hold.x, t.clientY - hold.y) > 10) drop(); return; }
       if (e.cancelable) e.preventDefault();
-      const el = document.elementFromPoint(t.clientX, t.clientY), item = el && el.closest('#verbs button');
-      if (hold.item !== item) { if (hold.item) hold.item.classList.remove('on'); if (item) { item.classList.add('on'); hold.was = true; } hold.item = item; }
+      const under = document.elementFromPoint(t.clientX, t.clientY); let item = under && under.closest('#verbs button');
+      if (hold.open === 'rose') {
+        // a flick counts from where the finger went down, however far it goes; the buttons below the compass only when it rests on them
+        const dx = t.clientX - hold.x, dy = t.clientY - hold.y, h = hold;
+        const rest = item && !item.closest('.grid') ? item : null;
+        if (h.over !== rest) { h.over = rest; clearTimeout(h.rest); if (rest) h.rest = setTimeout(() => { if (hold === h && h.over === rest) pick(h, rest); }, 160); }
+        if (rest && h.item === rest) return;
+        item = Math.hypot(dx, dy) < 26 ? null : $('verbs').querySelectorAll('.grid button')[[5, 8, 7, 6, 3, 0, 1, 2][(Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) + 8) % 8]];
+        pick(h, item); return;
+      }
+      pick(hold, item);
     }, { passive: false });
+    const pick = (hold, item) => {
+      if (hold.item !== item) { if (hold.item) hold.item.classList.remove('on'); if (item) { item.classList.add('on'); hold.was = true; } hold.item = item; }
+    };
     on(this.box, 'touchend', (e) => {
       const h = hold; drop(); if (!h || !h.open) return;
       if (e.cancelable) e.preventDefault(); // no click, and the keyboard stays as it is
@@ -1507,6 +1541,7 @@ function openHelp() {
     '<h3>Commands</h3>' +
     '<p><b>Tap a word</b> in the story to add it to your command. The row above the keyboard suggests words the game knows; tap one to complete it.</p>' +
     '<p><b>Hold a word</b> to see what you can do with it, such as <code>examine lamp</code>. Tap one to send it, or slide to it and let go. With a mouse, right-click the word.</p>' +
+    '<p><b>Hold an empty spot</b>, or a small word like <i>the</i>, and a compass opens around your finger. Flick towards a direction and let go to walk there, or let go first and then tap. Directions named in the newest text stand out.</p>' +
     '<h3>Your place is kept</h3>' +
     '<p>Lamplit remembers where you are after every command: <b>continue</b> in the library brings you back to that spot. Use <b>save</b> for places you may want to return to later, and <b>restore</b> to go there.</p>' +
     '<h3>Adding games</h3>' +

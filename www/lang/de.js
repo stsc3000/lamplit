@@ -41,7 +41,7 @@ export default {
   '1 rating': '1 Bewertung', '{0} ratings': '{0} Bewertungen', 'sexual content': 'sexuelle Inhalte',
   'about {0} minutes': 'etwa {0} Minuten', 'about {0} hour': 'etwa {0} Stunde', 'about {0} hours': 'etwa {0} Stunden',
   'reviews on IFDB ↗': 'mehr auf IFDB ↗', 'get it via IFDB ↗': 'über IFDB holen ↗', 'share': 'teilen', 'link copied': 'Link kopiert', 'Copy this link:': 'Diesen Link kopieren:', 'The link leads to a game that isn’t in the list.': 'Der Link führt zu einem Spiel, das nicht in der Liste ist.',
-  'Tip: hold a word to see what you can do with it.': 'Tipp: Halte ein Wort gedrückt, um zu sehen, was du damit tun kannst.', 'copy paragraph': 'Absatz kopieren', 'copied': 'kopiert', 'copying didn’t work': 'Kopieren hat nicht geklappt',
+  'Tip: hold a word to see what you can do with it, or an empty spot for a compass.': 'Tipp: Halte ein Wort gedrückt, um zu sehen, was du damit tun kannst, oder eine leere Stelle für einen Kompass.', 'copy paragraph': 'Absatz kopieren', 'copied': 'kopiert', 'copying didn’t work': 'Kopieren hat nicht geklappt',
   'Credits & licenses': 'Mitwirkende & Lizenzen', 'credits & licenses': 'Mitwirkende & Lizenzen', 'Fonts': 'Schriften', 'Full license texts': 'Vollständige Lizenztexte', 'Interpreters and other software': 'Interpreter und andere Software',
   'lamplit is only the interface; the hard parts were done by others:': 'lamplit ist nur die Oberfläche, die schwierigen Teile haben andere gemacht:',
   'This text couldn’t be loaded. Check your connection and try again.': 'Dieser Text konnte nicht geladen werden. Prüf deine Verbindung und versuch es noch einmal.',
@@ -86,6 +86,7 @@ export default {
     '<h3>Befehle</h3>' +
     '<p><b>Tippe auf ein Wort</b> in der Geschichte, um es in deinen Befehl zu übernehmen. Die Zeile über der Tastatur schlägt Wörter vor, die das Spiel kennt; tippe eines an, um es zu ergänzen.</p>' +
     '<p><b>Halte ein Wort gedrückt</b>, um zu sehen, was du damit tun kannst, zum Beispiel <code>examine lamp</code>. Tippe einen Befehl an, um ihn zu senden, oder zieh den Finger dorthin und lass los. Mit der Maus: Rechtsklick auf das Wort.</p>' +
+    '<p><b>Halte eine leere Stelle gedrückt</b> oder ein kleines Wort wie <i>the</i>, und um deinen Finger öffnet sich ein Kompass. Wisch in eine Richtung und lass los, um dorthin zu gehen, oder lass erst los und tippe dann. Richtungen aus dem neuesten Text sind hervorgehoben.</p>' +
     '<p>Schreib in der Sprache des Spiels. Englische Spiele verstehen nur Englisch: <code>look</code>, <code>take lamp</code>, <code>north</code>.</p>' +
     '<h3>Dein Platz bleibt erhalten</h3>' +
     '<p>Lamplit merkt sich nach jedem Befehl, wo du bist: Mit <b>weiter</b> in der Bibliothek kommst du genau dorthin zurück. Nimm <b>Speichern</b> für Stellen, zu denen du später vielleicht zurückwillst, und <b>Laden</b>, um dorthin zu springen.</p>' +

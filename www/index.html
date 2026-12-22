@@ -163,6 +163,14 @@ button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(-
 #verbs[hidden],#tip[hidden]{display:none}
 #verbs button{min-height:46px;border:0;background:none;padding:0 18px;font:16px var(--ui);color:var(--ink);text-align:left;cursor:pointer;-webkit-user-select:none;user-select:none}
 #verbs button.quiet{color:var(--mu);font-size:14px}
+#verbs.rose{padding:8px;min-width:0;border-radius:20px}
+#verbs .grid{display:grid;grid-template-columns:repeat(3,56px);grid-auto-rows:52px;justify-content:center}
+#verbs .more{display:flex;justify-content:center;border-top:1px dotted var(--rule);margin-top:4px;padding-top:4px}
+#verbs.rose .grid button,#verbs.rose .more button{padding:0;text-align:center;border-radius:12px;color:var(--mu)}
+#verbs.rose .more button{flex:1;min-width:48px;font-size:14px}
+#verbs.rose .grid .mid{color:var(--ink);font-size:14px}
+#verbs.rose .exit{color:var(--ac)!important;font-weight:700}
+#verbs.rose>.quiet{text-align:center;border-top:1px dotted var(--rule)}
 #verbs button.on,#verbs button:active{background:var(--halo);color:var(--ac)}
 @media (hover:hover){#verbs button:hover{background:var(--halo);color:var(--ac)}}
 #tip{position:absolute;left:24px;right:24px;bottom:100px;z-index:3;padding:10px 14px;background:var(--bg);border:1px solid var(--rule);border-radius:12px;font:14px/1.45 var(--ui);color:var(--ink);pointer-events:none;animation:fade .2s both}
